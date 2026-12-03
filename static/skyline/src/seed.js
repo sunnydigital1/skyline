@@ -1,0 +1,124 @@
+/**
+ * "Build a sample city": creates the sample team's epics and issues in an empty Jira project,
+ * moves some of them to In Progress and Done, adds due dates and "blocks" links.
+ *
+ * Everything runs as the signed-in user through requestJira, so it only works where that
+ * user can create issues. It never touches existing issues.
+ */
+import { SAMPLE_EPICS, SAMPLE_LOOSE } from './sample.js'
+
+function dateIn(days) {
+  return new Date(Date.now() + days * 86400000).toISOString().slice(0, 10)
+}
+
+/** Picks the project's issue type ids for epics, stories and bugs, with sensible fallbacks. */
+function pickTypes(project) {
+  const types = (project.issueTypes || []).filter((t) => !t.subtask)
+  const byName = (n) => types.find((t) => t.name.toLowerCase() === n)
+  const epic = types.find((t) => t.hierarchyLevel === 1) || byName('epic')
+  const standard = types.filter((t) => (t.hierarchyLevel ?? 0) === 0)
+  const story = byName('story') || byName('task') || standard[0]
+  const bug = byName('bug') || story
+  if (!epic || !story) throw new Error('This project needs Epic and Story (or Task) issue types.')
+  return { epic, story, bug }
+}
+
+/**
+ * Creates issues in batches of up to 50 with the bulk endpoint. If Jira rejects optional
+ * fields (for example, priority is not on this project's screen), it retries each failed
+ * issue with just the basics.
+ */
+async function createMany(jira, issueUpdates) {
+  const created = new Array(issueUpdates.length)
+  for (let start = 0; start < issueUpdates.length; start += 50) {
+    const batch = issueUpdates.slice(start, start + 50)
+    const res = await jira.json('/rest/api/3/issue/bulk', {
+      method: 'POST',
+      body: JSON.stringify({ issueUpdates: batch }),
+    })
+    // Successful issues come back in request order, skipping failed elements.
+    const failed = new Set((res.errors || []).map((e) => e.failedElementNumber))
+    let ok = 0
+    batch.forEach((_, i) => {
+      if (!failed.has(i)) created[start + i] = res.issues[ok++]
+    })
+    for (const i of failed) {
+      const fields = { ...batch[i].fields }
+      delete fields.priority
+      delete fields.duedate
+      created[start + i] = await jira.json('/rest/api/3/issue', { method: 'POST', body: JSON.stringify({ fields }) })
+    }
+  }
+  return created
+}
+
+/** Moves an issue to any status in the wanted category ('indeterminate' or 'done'). */
+async function moveTo(jira, key, category) {
+  const { transitions = [] } = await jira.json(`/rest/api/3/issue/${key}/transitions`)
+  const t = transitions.find((x) => x.to?.statusCategory?.key === category)
+  if (!t) return false
+  await jira.json(`/rest/api/3/issue/${key}/transitions`, { method: 'POST', body: JSON.stringify({ transition: { id: t.id } }) })
+  return true
+}
+
+export async function seedSampleCity(jira, projectKey, onProgress = () => {}) {
+  onProgress('Reading project settings...')
+  const project = await jira.project(projectKey)
+  const types = pickTypes(project)
+  const base = { project: { id: project.id } }
+
+  onProgress('Laying out districts...')
+  const epics = await createMany(
+    jira,
+    SAMPLE_EPICS.map((e) => ({ fields: { ...base, issuetype: { id: types.epic.id }, summary: e.summary } })),
+  )
+
+  const specs = []
+  SAMPLE_EPICS.forEach((e, i) => e.stories.forEach((s) => specs.push({ ...s, parent: epics[i].key })))
+  SAMPLE_LOOSE.forEach((s) => specs.push({ ...s }))
+
+  onProgress(`Raising ${specs.length} floors...`)
+  const children = await createMany(
+    jira,
+    specs.map((s) => {
+      const fields = {
+        ...base,
+        issuetype: { id: (s.type === 'Bug' ? types.bug : types.story).id },
+        summary: s.summary,
+      }
+      if (s.parent) fields.parent = { key: s.parent }
+      if (s.priority) fields.priority = { name: s.priority }
+      if (s.due !== undefined) fields.duedate = dateIn(s.due)
+      return { fields }
+    }),
+  )
+  const keyBySummary = new Map(specs.map((s, i) => [s.summary, children[i].key]))
+
+  let moved = 0
+  const toMove = specs.filter((s) => s.status !== 'todo').length
+  for (let i = 0; i < specs.length; i++) {
+    const s = specs[i]
+    if (s.status === 'todo') continue
+    onProgress(`Finishing floors (${++moved}/${toMove})...`)
+    await moveTo(jira, children[i].key, s.status === 'done' ? 'done' : 'indeterminate')
+  }
+  // Epics with work under way are themselves In Progress.
+  for (const e of epics) await moveTo(jira, e.key, 'indeterminate').catch(() => false)
+
+  onProgress('Connecting blockers...')
+  for (const s of specs) {
+    if (!s.blockedBy) continue
+    // In Jira's link API the outward side "blocks" and the inward side "is blocked by".
+    await jira
+      .json('/rest/api/3/issueLink', {
+        method: 'POST',
+        body: JSON.stringify({
+          type: { name: 'Blocks' },
+          outwardIssue: { key: keyBySummary.get(s.blockedBy) },
+          inwardIssue: { key: keyBySummary.get(s.summary) },
+        }),
+      })
+      .catch(() => null) // a project without the Blocks link type still gets a city
+  }
+  onProgress('Done')
+}

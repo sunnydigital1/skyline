@@ -1,0 +1,18 @@
+{
+  "name": "skyline-app",
+  "version": "0.1.0",
+  "main": "index.js",
+  "license": "UNLICENSED",
+  "private": true,
+  "scripts": {
+    "build:ui": "npm --prefix static/skyline run build",
+    "preview:ui": "npm --prefix static/skyline run build:mock"
+  },
+  "devDependencies": {
+    "eslint": "^8.56.0",
+    "eslint-plugin-react-hooks": "^4.6.0"
+  },
+  "dependencies": {
+    "@forge/resolver": "2.0.2"
+  }
+}

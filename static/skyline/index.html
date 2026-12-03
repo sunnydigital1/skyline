@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Skyline</title>
+    <link rel="stylesheet" href="./src/style.css" />
+  </head>
+  <body>
+    <div class="app">
+      <header class="bar">
+        <div class="brand">
+          <span class="logo" aria-hidden="true"></span>
+          <div>
+            <div class="brand-name">Skyline</div>
+            <div class="brand-sub" id="project-name">Loading project</div>
+          </div>
+        </div>
+        <div class="stats" id="stats"></div>
+        <span class="bar-spacer"></span>
+        <span class="live" id="live" title="Skyline checks Jira every few seconds while this page is open, so changes your team makes show up on their own.">
+          <i aria-hidden="true"></i><span id="live-text">Live</span>
+        </span>
+        <button class="btn btn-accent" id="timelapse" type="button" title="Replay how this project was built">Timelapse</button>
+        <button class="btn" id="refresh" type="button" title="Reload from Jira">Refresh</button>
+      </header>
+      <div class="main">
+        <div class="stage" id="stage">
+          <div class="overlay" id="overlay">
+            <div class="overlay-card" id="overlay-card">
+              <div class="spinner" aria-hidden="true"></div>
+              <p id="overlay-text">Surveying the city</p>
+            </div>
+          </div>
+          <div class="legend" id="legend" aria-label="Legend">
+            <div class="legend-row">
+              <span><i class="sw sw-done"></i>Done</span>
+              <span><i class="sw sw-progress"></i>In progress</span>
+              <span><i class="sw sw-review"></i>In review</span>
+              <span><i class="sw sw-todo"></i>To do</span>
+              <span><i class="sw sw-risk"></i>At risk</span>
+              <span><i class="sw sw-blocked"></i>Blocked</span>
+              <button class="legend-more" id="legend-more" type="button" aria-expanded="false">What am I looking at?</button>
+            </div>
+            <dl class="legend-key">
+              <dt><i class="k k-building"></i>Building</dt><dd>An epic. Taller means more work in it.</dd>
+              <dt><i class="k k-floor"></i>Floor</dt><dd>One issue. Finished floors sit at the bottom, planned ones on top.</dd>
+              <dt><i class="k k-ghost"></i>See-through floor</dt><dd>Planned work nobody has started.</dd>
+              <dt><i class="k k-band"></i>Glowing band</dt><dd>Waiting on review.</dd>
+              <dt><i class="k k-crane"></i>Crane</dt><dd>Work is under way on this epic.</dd>
+              <dt><i class="k k-beacon"></i>Roof beacon</dt><dd>Something here needs attention: red is blocked, amber is at risk (overdue, stuck 5+ days, or a high-priority bug).</dd>
+              <dt><i class="k k-crown"></i>Gold crown and flag</dt><dd>Topped out: every issue in the epic is done.</dd>
+              <dt><i class="k k-lot"></i>Unplanned</dt><dd>Issues that don't belong to an epic yet.</dd>
+            </dl>
+          </div>
+          <div class="sky" id="sky">
+            <span class="sky-dot" id="sky-dot" aria-hidden="true"></span>
+            <span class="sky-text" id="sky-text">Live sky</span>
+            <select id="sky-mode" aria-label="Time of day"></select>
+          </div>
+          <div class="toasts" id="toasts" aria-live="polite"></div>
+          <div class="timeline hidden" id="timeline">
+            <div class="tl-ticker" id="tl-ticker" aria-live="polite"></div>
+            <div class="tl-bar">
+              <button class="tl-play" id="tl-play" type="button" aria-label="Pause">❚❚</button>
+              <div class="tl-date" id="tl-date"></div>
+              <div class="tl-track">
+                <canvas class="tl-ticks" id="tl-ticks" aria-hidden="true"></canvas>
+                <input class="tl-range" id="tl-range" type="range" min="0" max="1000" value="0" aria-label="Timelapse position" />
+              </div>
+              <select class="tl-speed" id="tl-speed" aria-label="Speed">
+                <option value="0.5">0.5×</option>
+                <option value="1" selected>1×</option>
+                <option value="2">2×</option>
+                <option value="4">4×</option>
+              </select>
+              <button class="btn tl-exit" id="tl-exit" type="button">Back to today</button>
+            </div>
+          </div>
+          <div class="hint" id="hint">Drag to orbit · Scroll to zoom · Click a building · Esc for the whole city</div>
+        </div>
+        <aside class="panel" id="panel" aria-live="polite"></aside>
+      </div>
+    </div>
+    <script type="module" src="./src/main.js"></script>
+  </body>
+</html>

@@ -1,0 +1,29 @@
+modules:
+  # Adds a "Skyline" tab to every Jira project's navigation.
+  jira:projectPage:
+    - key: skyline-project-page
+      resource: main
+      resolver:
+        function: resolver
+      title: Skyline
+  function:
+    - key: resolver
+      handler: index.handler
+resources:
+  # Built by `npm run build` in static/skyline (Vite + three.js).
+  - key: main
+    path: static/skyline/build
+permissions:
+  scopes:
+    # Read issues to build the city; write is only used by "Build a sample city".
+    - read:jira-work
+    - write:jira-work
+  content:
+    styles:
+      - unsafe-inline
+app:
+  runtime:
+    name: nodejs24.x
+    memoryMB: 256
+    architecture: arm64
+  id: ari:cloud:ecosystem::app/3ef63034-c6da-43ef-aa69-b5b56d201079
