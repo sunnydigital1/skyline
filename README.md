@@ -24,6 +24,8 @@ Built with [Forge](https://developer.atlassian.com/platform/forge/) for Atlassia
 - **Timelapse.** Replays the project from its first issue using the status history, one change at a time, with the sky following the time each change really happened.
 - **Real skies.** The sky follows the viewer's own clock (sunrise, day, golden hour, night with stars) with drifting clouds, so New York and California see different skies at the same moment.
 - **Building summaries.** Click a building to fly to it and get a plain-language rundown: what's blocked, what's overdue, what's waiting on review and what's next.
+- **City Planner (Rovo agent).** Ask "which building is in the most trouble?", "what's blocking us?", "what changed this week?" or "write a standup update". Every answer comes from the same city model, so the agent never invents numbers. It can also post a comment on an issue when you ask (Rovo asks you to confirm first). Open it from the **Ask the City Planner** buttons in Skyline or from Rovo Chat.
+- **MCP tools.** The City Planner's read actions are also exposed through `rovo:mcp`, for custom agents in Rovo Studio and, once an admin enables it, outside AI apps such as Claude.
 - **Sample city.** An empty project offers to build a sample city (8 epics, 42 issues) so you can try it straight away.
 
 ## How it works
@@ -35,9 +37,10 @@ Built with [Forge](https://developer.atlassian.com/platform/forge/) for Atlassia
   - `src/scene.js` draws the city; `src/sky.js` and `src/skyfx.js` handle time of day, clouds, stars, sun and moon.
   - `src/timelapse.js` rebuilds the project at any point in its history.
   - `src/seed.js` creates the sample city; `src/mock.js` and `dev/bridge-stub.js` power the local preview.
-- `src/index.js` is the resolver, where the Rovo agent actions will live.
+- `src/index.js` exports the backend functions; `src/planner/` holds the City Planner's actions (`actions.js`) and its Jira access (`jira.js`), which reuse `static/skyline/src/model.js`.
+- `agent/city-planner.md` is the agent's prompt. `manifest.yml` declares the agent (`rovo:agent`), its five actions (`action`) and the MCP server (`rovo:mcp`).
 
-Scopes: `read:jira-work` to read the project and `write:jira-work`, used only when you ask it to build the sample city.
+Scopes: `read:jira-work` to read the project, and `write:jira-work`, used only to build the sample city or post a comment you asked the City Planner to write. Everything runs as the signed-in person, so nobody sees issues they couldn't already see.
 
 ## Run it yourself
 
@@ -61,3 +64,11 @@ python3 -m http.server 5288 --directory static/skyline/mock-build
 ```
 
 Open http://localhost:5288 to see a sample project. Handy URL options: `?hour=18.5` to preview a time of day, `?demo` to watch work get finished live, `?burst` for a project created all at once, `?empty` for the empty state.
+
+To test the City Planner's actions against a stand-in Jira filled with the sample project:
+
+```sh
+npm run test:planner
+```
+
+Rovo needs a site with Rovo switched on; a Forge demo site (`forge site provision`, then `forge install --demo-site`) has it.

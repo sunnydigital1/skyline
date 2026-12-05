@@ -2,9 +2,9 @@
  * Skyline entry point: loads the project's issues, builds the city model, draws the 3D scene
  * and keeps the side panel in sync with what's selected.
  */
-import { view, router } from '@forge/bridge'
+import { view, router, rovo } from '@forge/bridge'
 import { jiraClient } from './jira.js'
-import { buildCity, diffCities } from './model.js'
+import { buildCity, diffCities, summarizeBuilding } from './model.js'
 import { createCityScene } from './scene.js'
 import { seedSampleCity } from './seed.js'
 import { SAMPLE_EPICS, SAMPLE_LOOSE } from './sample.js'
@@ -186,49 +186,48 @@ function renderOverview(panel) {
   }
 }
 
-/**
- * A plain-language rundown of one building: what's stuck, what's waiting, what's moving and
- * what's next. Built from the same signals the city shows, so it never says anything the floors
- * don't.
- */
-function summarize(b) {
-  const lines = []
-  const keys = (floors) => floors.map((f) => f.key).join(', ')
-  const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`
-  if (b.total && b.done === b.total) {
-    lines.push({ tone: 'done', text: `Topped out. All ${plural(b.total, 'issue is', 'issues are')} done.` })
-    return lines
+/* ---------- City Planner (Rovo agent) ---------- */
+
+// The agent is defined in this app's manifest (rovo:agent "city-planner"). The buttons only show
+// when Rovo is switched on for the site.
+const PLANNER = { type: 'forge', agentKey: 'city-planner', agentName: 'City Planner' }
+let rovoReady = false
+
+async function setupPlanner() {
+  try {
+    rovoReady = await rovo.isEnabled()
+  } catch {
+    rovoReady = false
   }
-  const pct = Math.round((b.done / b.total) * 100)
-  const started = b.floors.filter((f) => f.state === 'progress').length
-  lines.push({ tone: 'info', text: `${pct}% built: ${b.done} of ${b.total} done, ${started} under way, ${b.total - b.done - started} not started.` })
-  for (const f of b.floors) {
-    for (const r of f.risks) {
-      const label = r.label
-      if (/^Blocked by/.test(label)) lines.push({ tone: 'blocked', text: `${f.key} (${f.summary}) is blocked by ${label.replace('Blocked by ', '')}.` })
-      else if (/^Overdue/.test(label)) lines.push({ tone: 'risk', text: `${f.key} is ${label.replace('Overdue ', '').toLowerCase()} past its due date.` })
-      else if (/^In progress/.test(label)) lines.push({ tone: 'risk', text: `${f.key} has been in progress for ${label.replace('In progress ', '')}${f.review ? ', now in review' : ''}${f.assignee ? ` (${f.assignee})` : ''}.` })
-      else if (/bug$/i.test(label)) lines.push({ tone: 'risk', text: `${f.key} is a ${label.toLowerCase()}${f.state === 'todo' ? " that hasn't been started" : ''}.` })
-    }
-  }
-  const review = b.floors.filter((f) => f.review)
-  if (review.length) lines.push({ tone: 'review', text: `${plural(review.length, 'issue is', 'issues are')} waiting on review: ${keys(review)}.` })
-  const next = b.floors.find((f) => f.state === 'todo' && f.level === 'ok') || b.floors.find((f) => f.state === 'todo')
-  if (next) lines.push({ tone: 'todo', text: `Next up: ${next.key} ${next.summary}.` })
-  if (lines.length === 1 && b.health === 'ok') lines.push({ tone: 'done', text: 'Nothing is blocked or at risk.' })
-  return lines
+  $('ask-planner').hidden = !rovoReady
+  $('ask-planner').addEventListener('click', () => askPlanner(`How is the ${projectKey} project doing? Which buildings need attention?`))
+  if (rovoReady) renderPanel()
+}
+
+function askPlanner(prompt) {
+  rovo.open({ ...PLANNER, prompt }).catch((err) => {
+    console.error(err)
+    toast({ cls: 'blocked', title: "Couldn't open the City Planner", sub: err.message })
+  })
 }
 
 function summaryCard(b) {
   const card = el('div', 'summary')
   card.append(el('div', 'summary-title', 'What’s happening'))
   const list = el('ul')
-  for (const line of summarize(b)) {
+  for (const line of summarizeBuilding(b)) {
     const li = el('li', `tone-${line.tone}`)
     li.append(el('i'), el('span', null, line.text))
     list.append(li)
   }
   card.append(list)
+  if (rovoReady) {
+    const ask = el('button', 'ask-btn', 'Ask the City Planner about this building')
+    ask.type = 'button'
+    const which = b.key ? `the ${b.name} building (epic ${b.key})` : 'the Unplanned lot (issues without an epic)'
+    ask.addEventListener('click', () => askPlanner(`Give me a report on ${which} in project ${projectKey}. What's stuck and what should we do next?`))
+    card.append(ask)
+  }
   return card
 }
 
@@ -662,6 +661,7 @@ async function init() {
   })
   setupTimelapse()
   setupLegend()
+  setupPlanner()
   setupSky()
   await load()
   setupLive()

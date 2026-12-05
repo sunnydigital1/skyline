@@ -3,6 +3,22 @@
  * each floor tagged with its state and any risk signals.
  */
 
+/** Fields Skyline needs for each issue. Keeping the list short keeps the search fast. */
+export const ISSUE_FIELDS = [
+  'summary',
+  'status',
+  'issuetype',
+  'parent',
+  'assignee',
+  'priority',
+  'duedate',
+  'created',
+  'updated',
+  'statuscategorychangedate',
+  'issuelinks',
+  'resolutiondate',
+]
+
 /** How long work can sit "In Progress" before Skyline calls it stuck. */
 export const STALE_DAYS = 5
 
@@ -119,6 +135,7 @@ export function buildCity(issues, now = Date.now()) {
       type: f.issuetype?.name || 'Task',
       priority: f.priority?.name || '',
       assignee: f.assignee?.displayName || '',
+      due: f.duedate || '',
       created: f.created,
       risks,
       level: worst(risks),
@@ -187,4 +204,37 @@ export function diffCities(prev, next) {
   }
   const removed = [...before.keys()].filter((k) => !seen.has(k))
   return { changes, completed, removed, any: changes.length > 0 || removed.length > 0 }
+}
+
+/**
+ * A plain-language rundown of one building: what's stuck, what's waiting, what's moving and
+ * what's next. Built from the same signals the city shows, so it never says anything the floors
+ * don't. Shared by the building panel and the City Planner agent.
+ */
+export function summarizeBuilding(b) {
+  const lines = []
+  const keys = (floors) => floors.map((f) => f.key).join(', ')
+  const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`
+  if (b.total && b.done === b.total) {
+    lines.push({ tone: 'done', text: `Topped out. All ${plural(b.total, 'issue is', 'issues are')} done.` })
+    return lines
+  }
+  const pct = Math.round((b.done / b.total) * 100)
+  const started = b.floors.filter((f) => f.state === 'progress').length
+  lines.push({ tone: 'info', text: `${pct}% built: ${b.done} of ${b.total} done, ${started} under way, ${b.total - b.done - started} not started.` })
+  for (const f of b.floors) {
+    for (const r of f.risks) {
+      const label = r.label
+      if (/^Blocked by/.test(label)) lines.push({ tone: 'blocked', text: `${f.key} (${f.summary}) is blocked by ${label.replace('Blocked by ', '')}.` })
+      else if (/^Overdue/.test(label)) lines.push({ tone: 'risk', text: `${f.key} is ${label.replace('Overdue ', '').toLowerCase()} past its due date.` })
+      else if (/^In progress/.test(label)) lines.push({ tone: 'risk', text: `${f.key} has been in progress for ${label.replace('In progress ', '')}${f.review ? ', now in review' : ''}${f.assignee ? ` (${f.assignee})` : ''}.` })
+      else if (/bug$/i.test(label)) lines.push({ tone: 'risk', text: `${f.key} is a ${label.replace(/ bug$/i, '').toLowerCase()}-priority bug${f.state === 'todo' ? " that hasn't been started" : ''}.` })
+    }
+  }
+  const review = b.floors.filter((f) => f.review)
+  if (review.length) lines.push({ tone: 'review', text: `${plural(review.length, 'issue is', 'issues are')} waiting on review: ${keys(review)}.` })
+  const next = b.floors.find((f) => f.state === 'todo' && f.level === 'ok') || b.floors.find((f) => f.state === 'todo')
+  if (next) lines.push({ tone: 'todo', text: `Next up: ${next.key} ${next.summary}.` })
+  if (lines.length === 1 && b.health === 'ok') lines.push({ tone: 'done', text: 'Nothing is blocked or at risk.' })
+  return lines
 }

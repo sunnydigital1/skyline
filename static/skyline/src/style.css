@@ -192,3 +192,10 @@ button { font: inherit; }
 .summary .tone-done i { background: #1d9e75; }
 .summary .tone-info i { background: var(--blue); }
 .legend.open { background: rgba(255, 255, 255, 0.97); box-shadow: 0 6px 18px rgba(9, 30, 66, 0.18); }
+
+/* City Planner (Rovo) */
+.btn-planner { border-color: #d9c8f5; background: #f3eefe; color: #5e2fb8; font-weight: 600; }
+.btn-planner:hover { background: #e9defd; }
+.btn-planner[hidden] { display: none; }
+.ask-btn { margin-top: 10px; width: 100%; padding: 7px 10px; border-radius: 6px; border: 1px solid #d9c8f5; background: #fff; color: #5e2fb8; font: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer; }
+.ask-btn:hover { background: #f3eefe; }

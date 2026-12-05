@@ -1,0 +1,277 @@
+/**
+ * The City Planner's actions. Rovo calls these when a question needs project data, and the same
+ * actions are exposed as MCP tools (see rovo:mcp in manifest.yml).
+ *
+ * Every number comes from the same city model the 3D view uses (static/skyline/src/model.js), so
+ * the agent and the city always agree. Results are compact JSON with ready-to-quote sentences;
+ * the agent is told to quote them rather than work numbers out itself.
+ */
+import { buildCity, summarizeBuilding } from '../../static/skyline/src/model.js'
+import * as jira from './jira.js'
+
+const ISSUE_KEY = /^[A-Z][A-Z0-9_]+-\d+$/
+const PROJECT_KEY = /^[A-Z][A-Z0-9_]+$/
+
+/* ---------- Helpers ---------- */
+
+/**
+ * Works out which project the question is about: an explicit key or name, the issue or project
+ * the person is looking at in Jira, or their only project. Otherwise asks them to pick.
+ */
+export async function resolveProject(payload = {}) {
+  const ctx = payload.context || {}
+  const issueKey = ctx.jira?.issueKey || ctx.issueKey
+  let wanted = String(payload.projectKey || ctx.jira?.projectKey || ctx.projectKey || '').trim()
+  if (!wanted && issueKey) wanted = String(issueKey).split('-')[0]
+  if (wanted && PROJECT_KEY.test(wanted.toUpperCase())) {
+    try {
+      return { project: await jira.getProject(wanted.toUpperCase()) }
+    } catch {
+      // Not a key after all; try it as a name below.
+    }
+  }
+  const projects = await jira.listProjects()
+  if (wanted) {
+    const needle = wanted.toLowerCase()
+    const match = projects.find((p) => p.name.toLowerCase() === needle) || projects.find((p) => p.name.toLowerCase().includes(needle))
+    if (match) return { project: match }
+  }
+  if (projects.length === 1) return { project: projects[0] }
+  return {
+    needsInput: {
+      question: wanted ? `I couldn't find a project called "${wanted}". Which one did you mean?` : 'Which project should I look at?',
+      projects: projects.slice(0, 20),
+    },
+  }
+}
+
+async function loadCity(projectKey) {
+  const [issues, base] = await Promise.all([jira.search(`project = "${projectKey}"`), jira.siteUrl()])
+  return { city: buildCity(issues), issues, base }
+}
+
+const link = (base, key) => (key ? `${base}/browse/${key}` : null)
+const pct = (done, total) => (total ? Math.round((done / total) * 100) : 0)
+
+function stateLabel(f) {
+  if (f.review) return f.status || 'In review'
+  return { done: 'Done', progress: 'In progress', todo: 'To do' }[f.state]
+}
+
+function floorOut(f, base, building) {
+  return {
+    key: f.key,
+    summary: f.summary,
+    status: stateLabel(f),
+    assignee: f.assignee || 'Unassigned',
+    ...(f.due ? { due: f.due } : {}),
+    ...(f.risks.length ? { problems: f.risks.map((r) => r.label) } : {}),
+    ...(building ? { building } : {}),
+    link: link(base, f.key),
+  }
+}
+
+/** Ranks buildings so the ones in the most trouble come first. */
+function trouble(b) {
+  return b.blocked * 100 + b.atRisk * 10 + (b.total - b.done) / Math.max(1, b.total)
+}
+
+function findBuilding(city, wanted) {
+  const w = String(wanted || '').trim().toLowerCase()
+  if (!w) return null
+  return (
+    city.buildings.find((b) => (b.key || '').toLowerCase() === w) ||
+    city.buildings.find((b) => b.name.toLowerCase() === w) ||
+    city.buildings.find((b) => b.name.toLowerCase().includes(w) || w.includes(b.name.toLowerCase()))
+  )
+}
+
+const failure = (err) => ({ error: `Skyline couldn't read Jira: ${err.message}` })
+
+/* ---------- Actions ---------- */
+
+/** get-city-overview: how the whole project is doing, worst buildings first. */
+export async function cityOverview(payload) {
+  try {
+    const { project, needsInput } = await resolveProject(payload)
+    if (needsInput) return needsInput
+    const { city, base } = await loadCity(project.key)
+    const t = city.totals
+    if (!t.issues) return { project, summary: `${project.name} has no issues yet, so there is no city to report on.` }
+    const buildings = [...city.buildings].sort((a, b) => trouble(b) - trouble(a))
+    const attention = buildings
+      .flatMap((b) => b.floors.filter((f) => f.level !== 'ok').map((f) => ({ f, b })))
+      .sort((x, y) => (x.f.level === 'blocked' ? 0 : 1) - (y.f.level === 'blocked' ? 0 : 1))
+      .slice(0, 10)
+      .map(({ f, b }) => floorOut(f, base, b.name))
+    return {
+      project,
+      summary:
+        `${project.name} is ${pct(t.done, t.issues)}% built: ${t.done} of ${t.issues} issues done across ${t.buildings} buildings (epics). ` +
+        `${t.progress} in progress (${t.review} of them in review), ${t.todo} not started. ` +
+        `${t.blocked} blocked and ${t.atRisk} at risk.`,
+      totals: { ...t, percentBuilt: pct(t.done, t.issues) },
+      buildings: buildings.map((b) => ({
+        name: b.name,
+        epic: b.key,
+        health: b.total === b.done ? 'topped out' : b.health === 'ok' ? 'on track' : b.health === 'risk' ? 'at risk' : 'blocked',
+        percentBuilt: pct(b.done, b.total),
+        done: b.done,
+        total: b.total,
+        inReview: b.review,
+        blocked: b.blocked,
+        atRisk: b.atRisk,
+        headline: (summarizeBuilding(b)[1] || summarizeBuilding(b)[0]).text,
+        link: link(base, b.key),
+      })),
+      needsAttention: attention,
+    }
+  } catch (err) {
+    return failure(err)
+  }
+}
+
+/** get-building-report: everything about one epic, with a plain-language summary. */
+export async function buildingReport(payload) {
+  try {
+    const { project, needsInput } = await resolveProject(payload)
+    if (needsInput) return needsInput
+    const { city, base } = await loadCity(project.key)
+    const b = findBuilding(city, payload.building)
+    if (!b) {
+      return {
+        project,
+        error: `No building (epic) matches "${payload.building || ''}".`,
+        buildings: city.buildings.map((x) => ({ name: x.name, epic: x.key })),
+      }
+    }
+    const group = (fn) => b.floors.filter(fn).map((f) => floorOut(f, base))
+    return {
+      project,
+      building: { name: b.name, epic: b.key, link: link(base, b.key), percentBuilt: pct(b.done, b.total), done: b.done, total: b.total },
+      summary: summarizeBuilding(b).map((l) => l.text),
+      needsAttention: group((f) => f.level !== 'ok'),
+      inReview: group((f) => f.level === 'ok' && f.review),
+      inProgress: group((f) => f.level === 'ok' && f.state === 'progress' && !f.review),
+      toDo: group((f) => f.level === 'ok' && f.state === 'todo'),
+      done: group((f) => f.state === 'done' && f.level === 'ok'),
+    }
+  } catch (err) {
+    return failure(err)
+  }
+}
+
+/** get-recent-changes: what got done, started, sent to review or created in the last N days. */
+export async function recentChanges(payload) {
+  try {
+    const { project, needsInput } = await resolveProject(payload)
+    if (needsInput) return needsInput
+    const days = Math.min(30, Math.max(1, Math.round(Number(payload.days) || 7)))
+    const since = Date.now() - days * 86400000
+    const [allIssues, touched, categoryOf, base] = await Promise.all([
+      jira.search(`project = "${project.key}"`),
+      jira.search(`project = "${project.key}" AND updated >= -${days}d`, { fields: ['summary', 'created', 'status', 'parent', 'issuetype'] }),
+      jira.statusCategories(),
+      jira.siteUrl(),
+    ])
+    const city = buildCity(allIssues)
+    const buildingOf = new Map(city.buildings.flatMap((b) => b.floors.map((f) => [f.key, b.name])))
+    const summaryOf = new Map(allIssues.map((i) => [i.key, i.fields.summary]))
+    const changes = touched.length ? (await jira.statusChanges(touched)).filter((c) => c.at >= since) : []
+
+    const item = (c) => ({
+      key: c.key,
+      summary: summaryOf.get(c.key) || '',
+      building: buildingOf.get(c.key) || 'Unplanned',
+      by: c.by,
+      when: new Date(c.at).toISOString(),
+      link: link(base, c.key),
+    })
+    const cat = (id) => categoryOf.get(String(id))
+    const finished = changes.filter((c) => cat(c.toId) === 'done').map(item)
+    const started = changes.filter((c) => cat(c.toId) === 'indeterminate' && cat(c.fromId) === 'new').map(item)
+    const review = changes.filter((c) => cat(c.toId) === 'indeterminate' && /review|\bqa\b|test|verif|approv/i.test(c.toName || '')).map((c) => ({ ...item(c), status: c.toName }))
+    const reopened = changes.filter((c) => cat(c.fromId) === 'done' && cat(c.toId) !== 'done').map(item)
+    const created = touched
+      .filter((i) => Date.parse(i.fields.created) >= since && i.fields.issuetype?.hierarchyLevel !== 1)
+      .map((i) => ({ key: i.key, summary: i.fields.summary, building: buildingOf.get(i.key) || 'Unplanned', link: link(base, i.key) }))
+    // Buildings whose last open floor was finished in this window.
+    const doneKeys = new Set(finished.map((f) => f.key))
+    const toppedOut = city.buildings.filter((b) => b.total && b.done === b.total && b.floors.some((f) => doneKeys.has(f.key))).map((b) => b.name)
+
+    return {
+      project,
+      period: `the last ${days} day${days === 1 ? '' : 's'}`,
+      summary:
+        `In the last ${days} day${days === 1 ? '' : 's'} in ${project.name}: ${finished.length} finished, ${started.length} started, ` +
+        `${review.length} sent to review, ${reopened.length} reopened, ${created.length} created.` +
+        (toppedOut.length ? ` Topped out: ${toppedOut.join(', ')}.` : ''),
+      finished,
+      started,
+      sentToReview: review,
+      reopened,
+      created,
+      toppedOut,
+    }
+  } catch (err) {
+    return failure(err)
+  }
+}
+
+/** find-blockers: what's blocked, what it's waiting on, and which issues hold up the most work. */
+export async function findBlockers(payload) {
+  try {
+    const { project, needsInput } = await resolveProject(payload)
+    if (needsInput) return needsInput
+    const { city, issues, base } = await loadCity(project.key)
+    const floors = new Map(city.buildings.flatMap((b) => b.floors.map((f) => [f.key, { f, b }])))
+    const byKey = new Map(issues.map((i) => [i.key, i]))
+    const bottlenecks = new Map()
+    const blocked = []
+    for (const { f, b } of floors.values()) {
+      const waits = f.risks.filter((r) => r.level === 'blocked').map((r) => r.label.replace('Blocked by ', ''))
+      if (!waits.length) continue
+      blocked.push({ ...floorOut(f, base, b.name), waitingOn: waits })
+      for (const k of waits) {
+        if (!bottlenecks.has(k)) bottlenecks.set(k, [])
+        bottlenecks.get(k).push(f.key)
+      }
+    }
+    const describe = (key) => {
+      const hit = floors.get(key)
+      if (hit) return { ...floorOut(hit.f, base, hit.b.name) }
+      const raw = byKey.get(key)
+      return { key, summary: raw?.fields.summary || '(in another project or hidden)', status: raw?.fields.status?.name || 'Unknown', link: link(base, key) }
+    }
+    const ranked = [...bottlenecks.entries()]
+      .sort((a, b) => b[1].length - a[1].length)
+      .map(([key, holds]) => ({ ...describe(key), holdsUp: holds }))
+    return {
+      project,
+      summary: blocked.length
+        ? `${blocked.length} issue${blocked.length === 1 ? ' is' : 's are'} blocked in ${project.name}, waiting on ${ranked.length} other issue${ranked.length === 1 ? '' : 's'}. ` +
+          `The biggest bottleneck is ${ranked[0].key} (${ranked[0].summary}), holding up ${ranked[0].holdsUp.length}.`
+        : `Nothing is blocked in ${project.name} right now.`,
+      bottlenecks: ranked,
+      blocked,
+    }
+  } catch (err) {
+    return failure(err)
+  }
+}
+
+/** comment-on-issue: posts a comment as the person chatting (Rovo asks them to confirm first). */
+export async function commentOnIssue(payload) {
+  const issueKey = String(payload.issueKey || '').trim().toUpperCase()
+  const message = String(payload.message || '').trim()
+  if (!ISSUE_KEY.test(issueKey)) return { error: `"${payload.issueKey}" doesn't look like an issue key (for example PAY-12).` }
+  if (!message) return { error: 'The comment is empty.' }
+  if (message.length > 2000) return { error: 'That comment is too long; keep it under 2000 characters.' }
+  try {
+    await jira.addComment(issueKey, message)
+    const base = await jira.siteUrl()
+    return { ok: true, summary: `Comment added to ${issueKey}.`, link: link(base, issueKey) }
+  } catch (err) {
+    return err.status === 404 ? { error: `${issueKey} doesn't exist or you can't see it.` } : failure(err)
+  }
+}

@@ -6,21 +6,155 @@ modules:
       resolver:
         function: resolver
       title: Skyline
+
+  # The City Planner: a Rovo agent that answers questions about the city using the actions below.
+  rovo:agent:
+    - key: city-planner
+      name: City Planner
+      description: Knows your Skyline city. Ask which epics are in trouble, what's blocked, what changed this week, or for a standup update.
+      icon: resource:main;planner.svg
+      prompt: resource:agent;city-planner.md
+      conversationStarters:
+        - Which building is in the most trouble?
+        - What's blocking us right now?
+        - What changed this week?
+        - Write a standup update for the team
+      followUpPrompt: Suggest one or two short follow-up questions about this project's epics, blockers or recent changes.
+      actions:
+        - get-city-overview
+        - get-building-report
+        - get-recent-changes
+        - find-blockers
+        - comment-on-issue
+
+  # The same read actions as MCP tools, for custom agents in Rovo Studio and outside AI clients.
+  rovo:mcp:
+    - key: skyline-mcp
+      name: Skyline city tools
+      tools:
+        - get-city-overview
+        - get-building-report
+        - get-recent-changes
+        - find-blockers
+
+  action:
+    - key: get-city-overview
+      name: Get city overview
+      function: planner-overview
+      actionVerb: GET
+      description: >
+        Overall health of a Jira project shown as a Skyline city: percent built, totals, every
+        building (epic) ranked from most to least trouble, and the issues that need attention.
+        Use for "how are we doing", "which epic is in trouble" or "what should we focus on".
+      inputs:
+        projectKey:
+          title: Project
+          type: string
+          required: false
+          description: Jira project key (like PAY) or name. Leave empty to use the current or only project.
+    - key: get-building-report
+      name: Get building report
+      function: planner-building
+      actionVerb: GET
+      description: >
+        Everything about one building (epic): a plain-language summary plus its issues grouped
+        into needs attention, in review, in progress, to do and done. Use when someone asks about
+        a specific epic or building.
+      inputs:
+        building:
+          title: Building
+          type: string
+          required: true
+          description: The epic key (like PAY-9) or the building/epic name (like Payments API v2). Use Unplanned for issues without an epic.
+        projectKey:
+          title: Project
+          type: string
+          required: false
+          description: Jira project key or name. Leave empty to use the current or only project.
+    - key: get-recent-changes
+      name: Get recent changes
+      function: planner-changes
+      actionVerb: GET
+      description: >
+        What happened in a project over the last few days: issues finished, started, sent to
+        review, reopened and created, who moved them, and any epics that were topped out. Use for
+        "what changed", standups and status updates.
+      inputs:
+        days:
+          title: Days
+          type: integer
+          required: false
+          description: How many days back to look, from 1 to 30. Defaults to 7.
+        projectKey:
+          title: Project
+          type: string
+          required: false
+          description: Jira project key or name. Leave empty to use the current or only project.
+    - key: find-blockers
+      name: Find blockers
+      function: planner-blockers
+      actionVerb: GET
+      description: >
+        Every blocked issue in a project, what it is waiting on, and the bottleneck issues that
+        hold up the most work. Use for "what's blocking us", "why is this stuck" or "what should
+        we unblock first".
+      inputs:
+        projectKey:
+          title: Project
+          type: string
+          required: false
+          description: Jira project key or name. Leave empty to use the current or only project.
+    - key: comment-on-issue
+      name: Comment on an issue
+      function: planner-comment
+      actionVerb: CREATE
+      description: >
+        Adds a comment to a Jira issue as the person chatting, for example to ask the assignee for
+        an update or flag a blocker. Only use when the person asks for a comment to be posted.
+      inputs:
+        issueKey:
+          title: Issue
+          type: string
+          required: true
+          description: The issue key, like PAY-12.
+        message:
+          title: Comment
+          type: string
+          required: true
+          description: The exact comment text to post.
+
   function:
     - key: resolver
       handler: index.handler
+    - key: planner-overview
+      handler: index.getCityOverview
+    - key: planner-building
+      handler: index.getBuildingReport
+    - key: planner-changes
+      handler: index.getRecentChanges
+    - key: planner-blockers
+      handler: index.getBlockers
+    - key: planner-comment
+      handler: index.addIssueComment
+
 resources:
   # Built by `npm run build` in static/skyline (Vite + three.js).
   - key: main
     path: static/skyline/build
+  # The City Planner's instructions.
+  - key: agent
+    path: agent
+
 permissions:
   scopes:
-    # Read issues to build the city; write is only used by "Build a sample city".
+    # Read issues to build the city and answer questions; write is only used by "Build a sample
+    # city" and when you ask the City Planner to post a comment.
     - read:jira-work
     - write:jira-work
   content:
     styles:
       - unsafe-inline
+
 app:
   runtime:
     name: nodejs24.x

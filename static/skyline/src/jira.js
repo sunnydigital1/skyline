@@ -5,22 +5,9 @@
  * user. That means Skyline only ever sees issues the viewer is already allowed to see.
  */
 import { requestJira } from '@forge/bridge'
+import { ISSUE_FIELDS } from './model.js'
 
-/** Fields Skyline needs for each issue. Keeping the list short keeps the search fast. */
-export const ISSUE_FIELDS = [
-  'summary',
-  'status',
-  'issuetype',
-  'parent',
-  'assignee',
-  'priority',
-  'duedate',
-  'created',
-  'updated',
-  'statuscategorychangedate',
-  'issuelinks',
-  'resolutiondate',
-]
+export { ISSUE_FIELDS }
 
 /** Calls a Jira REST endpoint and returns parsed JSON, throwing a readable error on failure. */
 async function jiraJson(path, options = {}) {

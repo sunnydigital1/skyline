@@ -6,13 +6,15 @@
   "private": true,
   "scripts": {
     "build:ui": "npm --prefix static/skyline run build",
-    "preview:ui": "npm --prefix static/skyline run build:mock"
+    "preview:ui": "npm --prefix static/skyline run build:mock",
+    "test:planner": "node --no-warnings --import ./test/register.mjs test/run.mjs"
   },
   "devDependencies": {
     "eslint": "^8.56.0",
     "eslint-plugin-react-hooks": "^4.6.0"
   },
   "dependencies": {
+    "@forge/api": "8.5.1",
     "@forge/resolver": "2.0.2"
   }
 }

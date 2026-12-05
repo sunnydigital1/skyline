@@ -3,3 +3,11 @@
 export const requestJira = async () => { throw new Error('requestJira is not available in mock mode') }
 export const view = { getContext: async () => ({ extension: { project: { key: 'PAY' } } }) }
 export const router = { open: async () => {}, navigate: async () => {} }
+// Rovo: in the preview, "opening" the agent just records the request so it can be checked.
+export const rovo = {
+  isEnabled: async () => true,
+  open: async (payload) => {
+    window.__rovoOpened = payload
+    console.info('rovo.open', payload)
+  },
+}
