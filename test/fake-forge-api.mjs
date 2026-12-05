@@ -8,7 +8,21 @@ const client = createMockClient()
 const issues = await client.issues('PAY')
 issues.forEach((i) => (i.id = i.id || i.key))
 const changes = await client.statusChangelogs(issues)
-const NAMES = { 1: 'To Do', 3: 'In Progress', 10001: 'Done' }
+const NAMES = { 1: 'To Do', 3: 'In Progress', 4: 'In Review', 10001: 'Done' }
+// Make the history realistic: review work went through "In Review", one finished issue passed
+// through review first, and epics were moved to In Progress (which must not count as work).
+for (const i of issues) {
+  const list = changes.get(i.key) || []
+  if (i.fields.status.name === 'In Review' && list.length) list[list.length - 1].toId = '4'
+}
+const reviewedThenDone = issues.find((i) => i.fields.status.statusCategory.key === 'done' && (changes.get(i.key) || []).length === 2)
+if (reviewedThenDone) {
+  const [start, done] = changes.get(reviewedThenDone.key)
+  changes.set(reviewedThenDone.key, [start, { at: start.at + 3600000, fromId: '3', toId: '4' }, { ...done, fromId: '4' }])
+}
+const firstEpic = issues.find((i) => i.fields.issuetype.hierarchyLevel === 1)
+changes.set(firstEpic.key, [{ at: Date.now() - 86400000, fromId: '1', toId: '3' }])
+export { reviewedThenDone, firstEpic }
 export const comments = []
 export { issues, changes }
 
@@ -28,7 +42,7 @@ async function requestJira(path, options = {}) {
   if (path === '/rest/api/3/project/PAY') return json({ key: 'PAY', name: 'Payments App' })
   if (path.startsWith('/rest/api/3/project/')) return json({ errorMessages: ['No project'] }, 404)
   if (path === '/rest/api/3/search/jql') return json({ issues: matchJql(body.jql) })
-  if (path === '/rest/api/3/status') return json(Object.entries(NAMES).map(([id, name]) => ({ id, name, statusCategory: { key: { 1: 'new', 3: 'indeterminate', 10001: 'done' }[id] } })))
+  if (path === '/rest/api/3/status') return json(Object.entries(NAMES).map(([id, name]) => ({ id, name, statusCategory: { key: { 1: 'new', 3: 'indeterminate', 4: 'indeterminate', 10001: 'done' }[id] } })))
   if (path === '/rest/api/3/changelog/bulkfetch') {
     return json({
       issueChangeLogs: body.issueIdsOrKeys.map((key) => ({

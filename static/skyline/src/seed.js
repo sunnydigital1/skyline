@@ -65,7 +65,8 @@ async function pickTeam(jira, projectKey) {
       .filter((u) => u.active !== false && (u.accountType || 'atlassian') === 'atlassian' && !/bot\b|-bot|automation/i.test(u.displayName || ''))
       .sort((a, b) => (a.displayName || '').localeCompare(b.displayName || ''))
       .slice(0, 6)
-  } catch {
+  } catch (err) {
+    console.warn('Could not read teammates; the sample issues will be unassigned.', err)
     return []
   }
 }

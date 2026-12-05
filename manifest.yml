@@ -148,6 +148,8 @@ permissions:
     # city" and when you ask the City Planner to post a comment.
     - read:jira-work
     - write:jira-work
+    # Find teammates to give the sample city's issues owners.
+    - read:jira-user
   content:
     styles:
       - unsafe-inline

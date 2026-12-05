@@ -226,26 +226,33 @@ export async function recentChanges(payload) {
       jira.siteUrl(),
     ])
     const city = buildCity(allIssues)
-    const buildingOf = new Map(city.buildings.flatMap((b) => b.floors.map((f) => [f.key, b.name])))
-    const summaryOf = new Map(allIssues.map((i) => [i.key, i.fields.summary]))
-    const changes = touched.length ? (await jira.statusChanges(touched)).filter((c) => c.at >= since) : []
+    // Only floors count (stories, tasks, bugs): epics moving to In Progress isn't work starting.
+    const floorOf = new Map(city.buildings.flatMap((b) => b.floors.map((f) => [f.key, { f, b }])))
+    const changes = touched.length ? (await jira.statusChanges(touched)).filter((c) => c.at >= since && floorOf.has(c.key)) : []
 
-    const item = (c) => ({
-      key: c.key,
-      summary: summaryOf.get(c.key) || '',
-      building: buildingOf.get(c.key) || 'Unplanned',
-      by: c.by,
-      when: new Date(c.at).toISOString(),
-      link: link(base, c.key),
-    })
+    // Each list says what happened during the period; "statusNow" says where the issue is today,
+    // so "moved to review" is never mistaken for "in review now".
+    const item = (c) => {
+      const { f, b } = floorOf.get(c.key)
+      return { key: c.key, summary: f.summary, building: b.name, by: c.by, when: new Date(c.at).toISOString(), statusNow: stateLabel(f), link: link(base, c.key) }
+    }
+    /** One entry per issue (its latest matching change), so nothing is counted twice. */
+    const latest = (list) => [...new Map(list.map((c) => [c.key, c])).values()].map(item)
     const cat = (id) => categoryOf.get(String(id))
-    const finished = changes.filter((c) => cat(c.toId) === 'done').map(item)
-    const started = changes.filter((c) => cat(c.toId) === 'indeterminate' && cat(c.fromId) === 'new').map(item)
-    const review = changes.filter((c) => cat(c.toId) === 'indeterminate' && /review|\bqa\b|test|verif|approv/i.test(c.toName || '')).map((c) => ({ ...item(c), status: c.toName }))
-    const reopened = changes.filter((c) => cat(c.fromId) === 'done' && cat(c.toId) !== 'done').map(item)
+    const finished = latest(changes.filter((c) => cat(c.toId) === 'done'))
+    const started = latest(changes.filter((c) => cat(c.toId) === 'indeterminate' && cat(c.fromId) === 'new'))
+    const review = latest(changes.filter((c) => cat(c.toId) === 'indeterminate' && /review|\bqa\b|test|verif|approv/i.test(c.toName || ''))).map((x) => ({
+      ...x,
+      stillInReview: floorOf.get(x.key).f.review,
+    }))
+    const reopened = latest(changes.filter((c) => cat(c.fromId) === 'done' && cat(c.toId) !== 'done'))
     const created = touched
-      .filter((i) => Date.parse(i.fields.created) >= since && i.fields.issuetype?.hierarchyLevel !== 1)
-      .map((i) => ({ key: i.key, summary: i.fields.summary, building: buildingOf.get(i.key) || 'Unplanned', link: link(base, i.key) }))
+      .filter((i) => Date.parse(i.fields.created) >= since && floorOf.has(i.key))
+      .map((i) => {
+        const { f, b } = floorOf.get(i.key)
+        return { key: i.key, summary: f.summary, building: b.name, statusNow: stateLabel(f), link: link(base, i.key) }
+      })
+    const stillInReview = review.filter((x) => x.stillInReview).length
     // Buildings whose last open floor was finished in this window.
     const doneKeys = new Set(finished.map((f) => f.key))
     const toppedOut = city.buildings.filter((b) => b.total && b.done === b.total && b.floors.some((f) => doneKeys.has(f.key))).map((b) => b.name)
@@ -269,7 +276,7 @@ export async function recentChanges(payload) {
       since: new Date(since).toISOString(),
       summary:
         `In the last ${days} day${days === 1 ? '' : 's'} in ${project.name}: ${finished.length} finished, ${started.length} started, ` +
-        `${review.length} sent to review, ${reopened.length} reopened, ${created.length} created.` +
+        `${review.length} sent to review (${stillInReview} still in review now), ${reopened.length} reopened, ${created.length} created.` +
         (toppedOut.length ? ` Topped out: ${toppedOut.join(', ')}.` : ''),
       finished,
       started,
@@ -277,7 +284,7 @@ export async function recentChanges(payload) {
       reopened,
       created,
       toppedOut,
-      counts: { finished: finished.length, started: started.length, sentToReview: review.length, reopened: reopened.length, created: created.length },
+      counts: { finished: finished.length, started: started.length, sentToReview: review.length, stillInReview, reopened: reopened.length, created: created.length },
       byPerson: [...byPerson.values()].sort((a, b) => b.finished - a.finished || b.started - a.started || a.name.localeCompare(b.name)),
     })
   } catch (err) {

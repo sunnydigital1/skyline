@@ -111,12 +111,30 @@ for (const b of o.buildings) {
 for (const days of [1, 7, 30]) {
   const c = await actions.recentChanges({ projectKey: 'PAY', days })
   checkGrounding(`changes ${days}d`, c)
-  check(`changes ${days}d: counts match the lists`, Object.entries(c.counts).every(([g, n]) => c[g].length === n))
+  check(`changes ${days}d: counts match the lists`, Object.entries(c.counts).filter(([g]) => Array.isArray(c[g])).every(([g, n]) => c[g].length === n))
   for (const f of ['finished', 'started', 'sentToReview', 'reopened']) {
     check(`changes ${days}d: per-person ${f} adds up`, c.byPerson.reduce((n, p) => n + p[f], 0) === c.counts[f])
   }
   const since = Date.parse(c.since)
   check(`changes ${days}d: every change is inside the window`, [...c.finished, ...c.started].every((x) => Date.parse(x.when) >= since))
+}
+
+/* ---------- Recent changes: past vs present ---------- */
+{
+  const { reviewedThenDone, firstEpic } = await import('@forge/api')
+  const c = await actions.recentChanges({ projectKey: 'PAY', days: 30 })
+  const lists = ['finished', 'started', 'sentToReview', 'reopened', 'created']
+  const nowLabel = (i) => (cat(i) === 'done' ? 'Done' : cat(i) === 'new' ? 'To do' : /review/i.test(i.fields.status.name) ? i.fields.status.name : 'In progress')
+  for (const l of lists) {
+    for (const x of c[l]) check(`changes: ${x.key} in ${l} has its real current status`, x.statusNow === nowLabel(issues.find((i) => i.key === x.key)), `${x.statusNow}`)
+    check(`changes: no epics in ${l}`, !c[l].some((x) => x.key === firstEpic.key))
+    check(`changes: nobody counted twice in ${l}`, new Set(c[l].map((x) => x.key)).size === c[l].length)
+  }
+  const sent = c.sentToReview.find((x) => x.key === reviewedThenDone?.key)
+  check('changes: an issue reviewed then finished is listed as sent to review', Boolean(sent))
+  check('changes: ...and marked as no longer in review, now Done', sent && sent.stillInReview === false && sent.statusNow === 'Done')
+  check('changes: still-in-review count matches the flags', c.counts.stillInReview === c.sentToReview.filter((x) => x.stillInReview).length)
+  check('changes: still-in-review flags match Jira', c.sentToReview.every((x) => x.stillInReview === /review/i.test(issues.find((i) => i.key === x.key).fields.status.name)))
 }
 
 /* ---------- Blockers ---------- */
