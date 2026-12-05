@@ -98,6 +98,12 @@ async function moveTo(jira, key, target, retry = true) {
 
 export async function seedSampleCity(jira, projectKey, onProgress = () => {}) {
   onProgress('Reading project settings...')
+  // Only ever build into an empty project, so a repeated click can't make a second copy.
+  const existing = await jira.json('/rest/api/3/search/jql', {
+    method: 'POST',
+    body: JSON.stringify({ jql: `project = "${projectKey}"`, fields: ['summary'], maxResults: 1 }),
+  })
+  if ((existing.issues || []).length) throw new Error('This project already has issues. The sample city only builds in an empty project.')
   const project = await jira.project(projectKey)
   const types = pickTypes(project)
   const base = { project: { id: project.id } }

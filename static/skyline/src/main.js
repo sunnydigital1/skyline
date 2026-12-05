@@ -63,8 +63,22 @@ function showLoading(text) {
   })
 }
 
-function showEmpty() {
+// True while "Build a sample city" is running, so nothing reloads the page halfway through.
+let seeding = false
+
+/**
+ * The empty state. The sample city is only offered for a project with no issues at all; a project
+ * that has issues but nothing to draw yet (say, only epics) just gets an explanation.
+ */
+function showEmpty(issueCount = 0) {
   showOverlay((card) => {
+    if (issueCount > 0) {
+      card.append(
+        el('h2', null, 'Nothing to build yet'),
+        el('p', null, 'This project has epics but no stories, tasks or bugs yet. Add some work under your epics and the buildings will rise here on their own.'),
+      )
+      return
+    }
     card.append(
       el('h2', null, 'This project has no skyline yet'),
       el('p', null, 'Skyline turns epics into buildings and issues into floors. Add some work to this project, or build a sample city to see how it looks.'),
@@ -72,14 +86,18 @@ function showEmpty() {
     const btn = el('button', 'btn btn-primary', 'Build a sample city')
     btn.type = 'button'
     btn.addEventListener('click', async () => {
+      if (seeding) return
+      seeding = true
       btn.disabled = true
       const status = el('p', 'small', 'Starting...')
       card.append(status)
       try {
         if (MOCK) await jira.seed((t) => (status.textContent = t))
         else await seedSampleCity(jira, projectKey, (t) => (status.textContent = t))
+        seeding = false
         await load()
       } catch (err) {
+        seeding = false
         status.textContent = `Couldn't build the sample city: ${err.message}`
         status.classList.add('error')
         btn.disabled = false
@@ -330,7 +348,7 @@ function announce(diff) {
 }
 
 async function checkForChanges() {
-  if (checking || !city || document.hidden || tl.on) return
+  if (checking || !city || document.hidden || tl.on || seeding) return
   checking = true
   try {
     const fp = await jira.fingerprint(projectKey)
@@ -627,7 +645,7 @@ async function load() {
       scene.setCity(city)
       $('stats').replaceChildren()
       renderPanel()
-      showEmpty()
+      showEmpty(issues.length)
       return
     }
     scene.setCity(city)
