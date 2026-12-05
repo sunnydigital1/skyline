@@ -1,6 +1,7 @@
 /**
  * "Build a sample city": creates the sample team's epics and issues in an empty Jira project,
- * moves some of them to In Progress and Done, adds due dates and "blocks" links.
+ * spreads them across the project's teammates, moves some of them to In Progress, In Review and
+ * Done, and adds due dates and "blocks" links.
  *
  * Everything runs as the signed-in user through requestJira, so it only works where that
  * user can create issues. It never touches existing issues.
@@ -46,10 +47,27 @@ async function createMany(jira, issueUpdates) {
       const fields = { ...batch[i].fields }
       delete fields.priority
       delete fields.duedate
+      delete fields.assignee
       created[start + i] = await jira.json('/rest/api/3/issue', { method: 'POST', body: JSON.stringify({ fields }) })
     }
   }
   return created
+}
+
+/**
+ * Up to six real teammates who can be assigned work in this project (no bots or app accounts),
+ * so the sample city has owners. Returns [] if the list can't be read; issues stay unassigned.
+ */
+async function pickTeam(jira, projectKey) {
+  try {
+    const users = await jira.json(`/rest/api/3/user/assignable/search?project=${encodeURIComponent(projectKey)}&maxResults=50`)
+    return (users || [])
+      .filter((u) => u.active !== false && (u.accountType || 'atlassian') === 'atlassian' && !/bot\b|-bot|automation/i.test(u.displayName || ''))
+      .sort((a, b) => (a.displayName || '').localeCompare(b.displayName || ''))
+      .slice(0, 6)
+  } catch {
+    return []
+  }
 }
 
 const REVIEW = /review|\bqa\b|test|verif|approv/i
@@ -83,6 +101,7 @@ export async function seedSampleCity(jira, projectKey, onProgress = () => {}) {
   const project = await jira.project(projectKey)
   const types = pickTypes(project)
   const base = { project: { id: project.id } }
+  const team = await pickTeam(jira, projectKey)
 
   onProgress('Laying out districts...')
   const epics = await createMany(
@@ -104,6 +123,7 @@ export async function seedSampleCity(jira, projectKey, onProgress = () => {}) {
         summary: s.summary,
       }
       if (s.parent) fields.parent = { key: s.parent }
+      if (team.length) fields.assignee = { accountId: team[specs.indexOf(s) % team.length].accountId }
       if (s.priority) fields.priority = { name: s.priority }
       if (s.due !== undefined) fields.duedate = dateIn(s.due)
       return { fields }
