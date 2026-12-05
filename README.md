@@ -24,7 +24,7 @@ Built with [Forge](https://developer.atlassian.com/platform/forge/) for Atlassia
 - **Timelapse.** Replays the project from its first issue using the status history, one change at a time, with the sky following the time each change really happened.
 - **Real skies.** The sky follows the viewer's own clock (sunrise, day, golden hour, night with stars) with drifting clouds, so New York and California see different skies at the same moment.
 - **Building summaries.** Click a building to fly to it and get a plain-language rundown: what's blocked, what's overdue, what's waiting on review and what's next.
-- **City Planner (Rovo agent).** Ask "which building is in the most trouble?", "what's blocking us?", "what changed this week?" or "write a standup update". Every answer comes from the same city model, so the agent never invents numbers. It can also post a comment on an issue when you ask (Rovo asks you to confirm first). Open it from the **Ask the City Planner** buttons in Skyline or from Rovo Chat.
+- **City Planner (Rovo agent).** Ask "which building is in the most trouble?", "what's blocking us?", "what changed this week?" or "write a standup update". Every answer comes from the same city model, and the agent is only allowed to state facts its actions return (no estimates or forecasts), so it can't invent numbers. It can also post a comment on an issue when you ask (Rovo asks you to confirm first). Open it from the **Ask the City Planner** buttons in Skyline or from Rovo Chat.
 - **MCP tools.** The City Planner's read actions are also exposed through `rovo:mcp`, for custom agents in Rovo Studio and, once an admin enables it, outside AI apps such as Claude.
 - **Sample city.** An empty project offers to build a sample city (8 epics, 42 issues) so you can try it straight away.
 
@@ -68,7 +68,10 @@ Open http://localhost:5288 to see a sample project. Handy URL options: `?hour=18
 To test the City Planner's actions against a stand-in Jira filled with the sample project:
 
 ```sh
-npm run test:planner
+npm run test:planner     # prints what the agent sees for each action
+npm run test:grounding   # proves the agent's data contains nothing invented
 ```
+
+The grounding check recounts everything straight from the raw Jira issues and confirms that every number, issue key, person and status the agent receives traces back to Jira, and that every count adds up. The agent's prompt (`agent/city-planner.md`) then requires it to state only what those results contain: no counting, estimating or forecasting of its own.
 
 Rovo needs a site with Rovo switched on; a Forge demo site (`forge site provision`, then `forge install --demo-site`) has it.

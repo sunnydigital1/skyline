@@ -7,7 +7,8 @@
   "scripts": {
     "build:ui": "npm --prefix static/skyline run build",
     "preview:ui": "npm --prefix static/skyline run build:mock",
-    "test:planner": "node --no-warnings --import ./test/register.mjs test/run.mjs"
+    "test:planner": "node --no-warnings --import ./test/register.mjs test/run.mjs",
+    "test:grounding": "node --no-warnings --import ./test/register.mjs test/grounding.mjs"
   },
   "devDependencies": {
     "eslint": "^8.56.0",

@@ -10,6 +10,7 @@ issues.forEach((i) => (i.id = i.id || i.key))
 const changes = await client.statusChangelogs(issues)
 const NAMES = { 1: 'To Do', 3: 'In Progress', 10001: 'Done' }
 export const comments = []
+export { issues, changes }
 
 export const route = (strings, ...values) => strings.reduce((out, s, i) => out + s + (i < values.length ? encodeURIComponent(values[i]) : ''), '')
 const json = (body, status = 200) => ({ ok: status < 400, status, json: async () => body, text: async () => JSON.stringify(body) })

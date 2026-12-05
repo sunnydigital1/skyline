@@ -2,9 +2,14 @@
  * The City Planner's actions. Rovo calls these when a question needs project data, and the same
  * actions are exposed as MCP tools (see rovo:mcp in manifest.yml).
  *
- * Every number comes from the same city model the 3D view uses (static/skyline/src/model.js), so
- * the agent and the city always agree. Results are compact JSON with ready-to-quote sentences;
- * the agent is told to quote them rather than work numbers out itself.
+ * Grounding rules (the agent's prompt relies on these):
+ *   - Every number comes from the same city model the 3D view uses (static/skyline/src/model.js),
+ *     so the agent and the city always agree.
+ *   - Anything someone is likely to ask is already counted, ranked or written out here (totals,
+ *     per-building and per-person counts, ready-to-quote sentences), so the agent never has to
+ *     count, add up, estimate or rank anything itself.
+ *   - Every result says where it came from and when (source, asOf).
+ * test/grounding.mjs checks that every number and issue key in these results traces back to Jira.
  */
 import { buildCity, summarizeBuilding } from '../../static/skyline/src/model.js'
 import * as jira from './jira.js'
@@ -88,6 +93,31 @@ function findBuilding(city, wanted) {
 
 const failure = (err) => ({ error: `Skyline couldn't read Jira: ${err.message}` })
 
+/** Stamps a result with where its facts came from, so answers can say how fresh they are. */
+const stamped = (result) => ({ source: 'Skyline city, read live from Jira', asOf: new Date().toISOString(), ...result })
+
+/** Open work per person, counted from the city's floors, busiest first. */
+function peopleOf(city) {
+  const people = new Map()
+  for (const b of city.buildings) {
+    for (const f of b.floors) {
+      const name = f.assignee || 'Unassigned'
+      if (!people.has(name)) people.set(name, { name, open: 0, inProgress: 0, inReview: 0, toDo: 0, blocked: 0, atRisk: 0, done: 0 })
+      const p = people.get(name)
+      if (f.state === 'done') p.done++
+      else {
+        p.open++
+        if (f.state === 'todo') p.toDo++
+        else if (f.review) p.inReview++
+        else p.inProgress++
+      }
+      if (f.level === 'blocked') p.blocked++
+      if (f.level === 'risk') p.atRisk++
+    }
+  }
+  return [...people.values()].sort((a, b) => b.open - a.open || a.name.localeCompare(b.name))
+}
+
 /* ---------- Actions ---------- */
 
 /** get-city-overview: how the whole project is doing, worst buildings first. */
@@ -97,21 +127,22 @@ export async function cityOverview(payload) {
     if (needsInput) return needsInput
     const { city, base } = await loadCity(project.key)
     const t = city.totals
-    if (!t.issues) return { project, summary: `${project.name} has no issues yet, so there is no city to report on.` }
+    if (!t.issues) return stamped({ project, summary: `${project.name} has no issues yet, so there is no city to report on.` })
     const buildings = [...city.buildings].sort((a, b) => trouble(b) - trouble(a))
     const attention = buildings
       .flatMap((b) => b.floors.filter((f) => f.level !== 'ok').map((f) => ({ f, b })))
       .sort((x, y) => (x.f.level === 'blocked' ? 0 : 1) - (y.f.level === 'blocked' ? 0 : 1))
       .slice(0, 10)
       .map(({ f, b }) => floorOut(f, base, b.name))
-    return {
+    return stamped({
       project,
       summary:
         `${project.name} is ${pct(t.done, t.issues)}% built: ${t.done} of ${t.issues} issues done across ${t.buildings} buildings (epics). ` +
         `${t.progress} in progress (${t.review} of them in review), ${t.todo} not started. ` +
         `${t.blocked} blocked and ${t.atRisk} at risk.`,
       totals: { ...t, percentBuilt: pct(t.done, t.issues) },
-      buildings: buildings.map((b) => ({
+      buildings: buildings.map((b, i) => ({
+        troubleRank: i + 1,
         name: b.name,
         epic: b.key,
         health: b.total === b.done ? 'topped out' : b.health === 'ok' ? 'on track' : b.health === 'risk' ? 'at risk' : 'blocked',
@@ -125,7 +156,9 @@ export async function cityOverview(payload) {
         link: link(base, b.key),
       })),
       needsAttention: attention,
-    }
+      needsAttentionTotal: t.blocked + t.atRisk,
+      people: peopleOf(city),
+    })
   } catch (err) {
     return failure(err)
   }
@@ -139,23 +172,41 @@ export async function buildingReport(payload) {
     const { city, base } = await loadCity(project.key)
     const b = findBuilding(city, payload.building)
     if (!b) {
-      return {
+      return stamped({
         project,
         error: `No building (epic) matches "${payload.building || ''}".`,
         buildings: city.buildings.map((x) => ({ name: x.name, epic: x.key })),
-      }
+      })
     }
     const group = (fn) => b.floors.filter(fn).map((f) => floorOut(f, base))
-    return {
-      project,
-      building: { name: b.name, epic: b.key, link: link(base, b.key), percentBuilt: pct(b.done, b.total), done: b.done, total: b.total },
-      summary: summarizeBuilding(b).map((l) => l.text),
+    const groups = {
       needsAttention: group((f) => f.level !== 'ok'),
       inReview: group((f) => f.level === 'ok' && f.review),
       inProgress: group((f) => f.level === 'ok' && f.state === 'progress' && !f.review),
       toDo: group((f) => f.level === 'ok' && f.state === 'todo'),
       done: group((f) => f.state === 'done' && f.level === 'ok'),
     }
+    return stamped({
+      project,
+      building: {
+        name: b.name,
+        epic: b.key,
+        link: link(base, b.key),
+        percentBuilt: pct(b.done, b.total),
+        done: b.done,
+        total: b.total,
+        inProgress: b.floors.filter((f) => f.state === 'progress').length,
+        inReview: b.review,
+        toDo: b.floors.filter((f) => f.state === 'todo').length,
+        blocked: b.blocked,
+        atRisk: b.atRisk,
+        toppedOut: b.total > 0 && b.done === b.total,
+      },
+      summary: summarizeBuilding(b).map((l) => l.text),
+      counts: Object.fromEntries(Object.entries(groups).map(([k, v]) => [k, v.length])),
+      ...groups,
+      people: peopleOf({ buildings: [b] }),
+    })
   } catch (err) {
     return failure(err)
   }
@@ -199,9 +250,23 @@ export async function recentChanges(payload) {
     const doneKeys = new Set(finished.map((f) => f.key))
     const toppedOut = city.buildings.filter((b) => b.total && b.done === b.total && b.floors.some((f) => doneKeys.has(f.key))).map((b) => b.name)
 
-    return {
+    // Who moved what, counted here so the agent doesn't have to.
+    const byPerson = new Map()
+    const bump = (list, field) => {
+      for (const c of list) {
+        if (!byPerson.has(c.by)) byPerson.set(c.by, { name: c.by, finished: 0, started: 0, sentToReview: 0, reopened: 0 })
+        byPerson.get(c.by)[field]++
+      }
+    }
+    bump(finished, 'finished')
+    bump(started, 'started')
+    bump(review, 'sentToReview')
+    bump(reopened, 'reopened')
+
+    return stamped({
       project,
       period: `the last ${days} day${days === 1 ? '' : 's'}`,
+      since: new Date(since).toISOString(),
       summary:
         `In the last ${days} day${days === 1 ? '' : 's'} in ${project.name}: ${finished.length} finished, ${started.length} started, ` +
         `${review.length} sent to review, ${reopened.length} reopened, ${created.length} created.` +
@@ -212,7 +277,9 @@ export async function recentChanges(payload) {
       reopened,
       created,
       toppedOut,
-    }
+      counts: { finished: finished.length, started: started.length, sentToReview: review.length, reopened: reopened.length, created: created.length },
+      byPerson: [...byPerson.values()].sort((a, b) => b.finished - a.finished || b.started - a.started || a.name.localeCompare(b.name)),
+    })
   } catch (err) {
     return failure(err)
   }
@@ -246,7 +313,7 @@ export async function findBlockers(payload) {
     const ranked = [...bottlenecks.entries()]
       .sort((a, b) => b[1].length - a[1].length)
       .map(([key, holds]) => ({ ...describe(key), holdsUp: holds }))
-    return {
+    return stamped({
       project,
       summary: blocked.length
         ? `${blocked.length} issue${blocked.length === 1 ? ' is' : 's are'} blocked in ${project.name}, waiting on ${ranked.length} other issue${ranked.length === 1 ? '' : 's'}. ` +
@@ -254,7 +321,8 @@ export async function findBlockers(payload) {
         : `Nothing is blocked in ${project.name} right now.`,
       bottlenecks: ranked,
       blocked,
-    }
+      counts: { blocked: blocked.length, bottlenecks: ranked.length },
+    })
   } catch (err) {
     return failure(err)
   }
