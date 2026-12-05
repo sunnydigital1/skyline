@@ -52,11 +52,28 @@ async function createMany(jira, issueUpdates) {
   return created
 }
 
-/** Moves an issue to any status in the wanted category ('indeterminate' or 'done'). */
-async function moveTo(jira, key, category) {
+const REVIEW = /review|\bqa\b|test|verif|approv/i
+
+/**
+ * Moves an issue to 'progress', 'review' or 'done'. "In progress" and "in review" statuses share a
+ * Jira category, so the status name tells them apart. If a workflow can't go straight to review,
+ * the issue goes to In Progress first. Returns false when no matching status exists.
+ */
+async function moveTo(jira, key, target, retry = true) {
   const { transitions = [] } = await jira.json(`/rest/api/3/issue/${key}/transitions`)
-  const t = transitions.find((x) => x.to?.statusCategory?.key === category)
-  if (!t) return false
+  const inCategory = (cat) => transitions.filter((x) => x.to?.statusCategory?.key === cat)
+  let t
+  if (target === 'done') t = inCategory('done')[0]
+  else if (target === 'review') t = inCategory('indeterminate').find((x) => REVIEW.test(x.to?.name || ''))
+  else t = inCategory('indeterminate').find((x) => !REVIEW.test(x.to?.name || '')) || inCategory('indeterminate')[0]
+  if (!t) {
+    // Workflow can't reach review from here: go to In Progress, then try review once more.
+    if (target === 'review' && retry && (await moveTo(jira, key, 'progress'))) {
+      await moveTo(jira, key, 'review', false)
+      return true
+    }
+    return false
+  }
   await jira.json(`/rest/api/3/issue/${key}/transitions`, { method: 'POST', body: JSON.stringify({ transition: { id: t.id } }) })
   return true
 }
@@ -95,15 +112,18 @@ export async function seedSampleCity(jira, projectKey, onProgress = () => {}) {
   const keyBySummary = new Map(specs.map((s, i) => [s.summary, children[i].key]))
 
   let moved = 0
+  let started = 0
   const toMove = specs.filter((s) => s.status !== 'todo').length
   for (let i = 0; i < specs.length; i++) {
     const s = specs[i]
     if (s.status === 'todo') continue
     onProgress(`Finishing floors (${++moved}/${toMove})...`)
-    await moveTo(jira, children[i].key, s.status === 'done' ? 'done' : 'indeterminate')
+    // Every other piece of work in progress waits on review, if the workflow has a review status.
+    const target = s.status === 'done' ? 'done' : started++ % 2 === 1 ? 'review' : 'progress'
+    await moveTo(jira, children[i].key, target)
   }
   // Epics with work under way are themselves In Progress.
-  for (const e of epics) await moveTo(jira, e.key, 'indeterminate').catch(() => false)
+  for (const e of epics) await moveTo(jira, e.key, 'progress').catch(() => false)
 
   onProgress('Connecting blockers...')
   for (const s of specs) {
