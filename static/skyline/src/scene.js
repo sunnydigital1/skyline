@@ -336,7 +336,7 @@ export function createCityScene(container, { onSelect } = {}) {
   scene.add(city)
   let pickables = []
   let beacons = []
-  let lamps = [] // code-status lights that blink (Done in Jira, but the code isn't live)
+  let lamps = [] // done floors whose windows blink (Done in Jira, but the code isn't live)
   let cranes = []
   let cars = []
   let growing = []
@@ -482,20 +482,20 @@ export function createCityScene(container, { onSelect } = {}) {
       if (floor.state === 'todo' && floor.level === 'ok') {
         mesh.add(new THREE.LineSegments(edgeGeo, new THREE.LineBasicMaterial({ color: 0xe6edf7, transparent: true, opacity: 0.6 })))
       }
-      if (floor.code && floor.code !== 'none') {
-        // A solid, unlit light (so the color stays true day and night) with a soft halo around it.
+      // Unfinished floors with linked code get a small corner light: blue for an open pull request,
+      // violet for merged code that isn't in production. Done floors say it with their windows:
+      // steady when the code is live, blinking when it's Done in Jira but not live yet.
+      if (floor.state !== 'done' && (floor.code === 'open' || floor.code === 'merged')) {
         const color = new THREE.Color(CODE_COLORS[floor.code])
-        const lampMat = new THREE.MeshBasicMaterial({ color, toneMapped: false })
-        const lamp = new THREE.Mesh(lampGeo, lampMat)
+        const lamp = new THREE.Mesh(lampGeo, new THREE.MeshBasicMaterial({ color, toneMapped: false }))
         lamp.position.set(FOOT / 2 + 0.06, 0, FOOT / 2 + 0.06)
-        const haloMat = new THREE.SpriteMaterial({ map: glowTex, color, transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false })
-        const halo = new THREE.Sprite(haloMat)
+        const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color, transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false }))
         halo.geometry.userData.shared = true // three.js shares one geometry across all sprites
         halo.scale.setScalar(0.95)
         halo.position.copy(lamp.position)
         mesh.add(lamp, halo)
-        if (floor.doneNotLive) lamps.push({ mat: lampMat, halo: haloMat, base: color.clone(), owner: b.id })
       }
+      if (floor.doneNotLive) lamps.push({ windows: mesh.material[0], owner: b.id })
       if (floor.review) {
         const bandMat = new THREE.MeshStandardMaterial({ color: 0x7ff0ff, emissive: 0x3fe0ff, roughness: 0.3 })
         windowMaterials.push({ mat: bandMat, base: 1.4, minimum: 0.7 })
@@ -909,11 +909,9 @@ export function createCityScene(container, { onSelect } = {}) {
       b.scale.setScalar(0.85 + pulse * 0.3)
     }
     // Blink: on for most of a second, then a short dip, so it reads as "attention" without strobing.
-    const on = Math.sin((now - start) / 180) > -0.35
-    for (const l of lamps) {
-      l.mat.color.copy(l.base).multiplyScalar(on ? 1 : 0.2)
-      l.halo.opacity = on ? 0.85 : 0.05
-    }
+    // Done-but-not-live floors: the windows flick on and off (bright enough to see by day too).
+    const on = Math.sin((now - start) / 230) > -0.2
+    for (const l of lamps) l.windows.emissiveIntensity = on ? Math.max(1.1, 1.2 * look.glow) : 0.02
     skyDecor.update(camera, dt, now)
     if (fireworks.length) updateFireworks(now, dt)
     if (flashes.length || ripples.length) updateFlashes(now)

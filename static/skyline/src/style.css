@@ -212,5 +212,8 @@ button { font: inherit; }
 .toast-live .tdot { background: #2fc47e; }
 .toast-merged .tdot { background: #9b6cf0; }
 .toast-pr .tdot { background: #3b7ddd; }
-.k-lamp { width: 9px; height: 9px; margin: 2.5px; border-radius: 2px; background: #4ea1ff; box-shadow: 9px 0 0 #b48cff, 18px 0 0 #5cf0a4; margin-right: 22px; }
+.k-lamp { width: 9px; height: 9px; margin: 2.5px; border-radius: 2px; background: #2f8cff; box-shadow: 10px 0 0 #a25cff; margin-right: 13px; }
+.k-blink { background: repeating-linear-gradient(90deg, #ffc978 0 3px, #2a3b33 3px 5px); animation: k-blink 1.4s steps(1) infinite; }
+@keyframes k-blink { 50% { background: #2a3b33; } }
+@media (prefers-reduced-motion: reduce) { .k-blink { animation: none; } }
 .btn-icon { padding: 5px 10px; font-size: 16px; line-height: 1; }

@@ -176,7 +176,7 @@ function issueRow(floor) {
   const sub = el('div', 'row-sub')
   sub.append(statusPill(floor), ...riskPills(floor))
   if (floor.code && floor.code !== 'none') {
-    const pill = el('span', `pill pill-code-${floor.doneNotLive ? 'warn' : floor.code}`, floor.doneNotLive ? `Done, not live: ${codeText(floor)}` : codeText(floor))
+    const pill = el('span', `pill pill-code-${floor.doneNotLive ? 'warn' : floor.code}`, floor.doneNotLive ? (floor.code === 'merged' ? 'Merged, not live yet' : `Not live: ${codeText(floor)}`) : codeText(floor))
     const pr = floor.codeDetail?.pullRequest
     pill.title = [CODE_LABEL[floor.code], pr?.title].filter(Boolean).join(' · ')
     sub.append(pill)

@@ -17,15 +17,15 @@ Built with [Forge](https://developer.atlassian.com/platform/forge/) for Atlassia
 | Amber floor and beacon | At risk: overdue, in progress 5+ days, or an open high-priority bug |
 | Red floor and beacon | Blocked by an unfinished issue |
 | Gold crown and flag | Topped out: every issue in the epic is done |
-| Corner light: blue / violet / green | Its code: pull request open / merged, not live yet / live in production |
-| Blinking corner light | Done in Jira, but the code isn't in production |
+| Corner light: blue / violet | Unfinished work with linked code: pull request open / merged, not live yet |
+| Blinking windows | Done in Jira, but the code isn't in production yet (steady windows: live) |
 
 ## Features
 
 - **Live city.** Checks Jira every few seconds while the page is open. Changed floors flash, new ones rise, and a finished epic gets fireworks. Changes from teammates show up too.
 - **Timelapse.** Replays the project from its first issue using the status history, one change at a time, with the sky following the time each change really happened.
 - **Real skies.** The sky follows the viewer's own clock (sunrise, day, golden hour, night with stars) with drifting clouds, so New York and California see different skies at the same moment.
-- **Delivery status (Teamwork Graph).** Skyline reads the pull requests and deployments linked to each issue from Atlassian's Teamwork Graph (GitHub, Bitbucket or GitLab connected to Jira). Floors get a corner light for their code, the header counts what's live and what's "done, not live", and a toast announces when an issue reaches production. It catches the two gaps a board can't show: work marked Done that hasn't shipped, and code in production whose issue was never closed.
+- **Delivery status (Teamwork Graph).** Skyline reads the pull requests and deployments linked to each issue from Atlassian's Teamwork Graph (GitHub, Bitbucket or GitLab connected to Jira). Done floors whose code is not in production yet blink their windows, unfinished floors with code get a small corner light, the header counts what's live and what's "done, not live", and a toast announces when an issue reaches production. It catches the two gaps a board can't show: work marked Done that hasn't shipped, and code in production whose issue was never closed.
 - **Building summaries.** Click a building to fly to it and get a plain-language rundown: what's blocked, what's overdue, what's waiting on review and what's next.
 - **City Planner (Rovo agent).** Ask "which building is in the most trouble?", "what's blocking us?", "what changed this week?", "what's done but not live yet?" or "write a standup update". Every answer comes from the same city model, and the agent is only allowed to state facts its actions return (no estimates or forecasts), so it can't invent numbers. It can also post a comment on an issue when you ask (Rovo asks you to confirm first). Open it from the **Ask the City Planner** buttons in Skyline or from Rovo Chat.
 - **MCP tools.** The City Planner's read actions are also exposed through `rovo:mcp`, for custom agents in Rovo Studio and, once an admin enables it, outside AI apps such as Claude.
