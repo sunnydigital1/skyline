@@ -63,13 +63,13 @@ async function loadCity(projectKey) {
  */
 async function addDelivery(city, payload, context) {
   const floors = city.buildings.flatMap((b) => b.floors)
-  const { byKey, ok, unknown, notes } = await graph.delivery(graph.cloudIdOf(payload, context), floors)
+  const { byKey, ok, unknown, fallback = [], notes } = await graph.delivery(graph.cloudIdOf(payload, context), floors)
   if (!ok) return { available: false, notes }
   attachDelivery(city, byKey)
   // Issues the graph couldn't read get no code status at all (not "no code").
   const unread = new Set(unknown)
   for (const f of floors) if (unread.has(f.key)) Object.assign(f, { code: 'unknown', codeDetail: null, doneNotLive: false, liveNotDone: false })
-  return { available: true, unknown: floors.filter((f) => unread.has(f.key)).map((f) => f.key), notes }
+  return { available: true, unknown: floors.filter((f) => unread.has(f.key)).map((f) => f.key), fallback, notes }
 }
 
 const link = (base, key) => (key ? `${base}/browse/${key}` : null)
@@ -369,6 +369,7 @@ function deliveryBrief(city, dev) {
     summary: deliverySentence(c) + unknownSentence(unknown),
     counts: { openPullRequests: c.open, mergedNotLive: c.merged, live: c.live, doneButNotLive: c.doneNotLive, liveButNotDone: c.liveNotDone, couldNotRead: unknown.length },
     ...(unknown.length ? { couldNotRead: unknown } : {}),
+    ...sourceInfo(city, dev),
   }
 }
 
@@ -381,6 +382,16 @@ function deliverySentence(c) {
     `and ${plural(c.open, 'has', 'have')} an open pull request. ` +
     `${plural(c.doneNotLive, 'issue is', 'issues are')} Done in Jira but not live, and ${plural(c.liveNotDone, 'is', 'are')} live but not Done.`
   )
+}
+
+/** Which issues came from Jira's Development summary instead of the Teamwork Graph, plus any errors. */
+function sourceInfo(city, dev) {
+  const keys = new Set(city.buildings.flatMap((b) => b.floors.map((f) => f.key)))
+  const fallback = (dev.fallback || []).filter((k) => keys.has(k))
+  return {
+    ...(fallback.length ? { fromJiraDevelopmentSummary: fallback } : {}),
+    ...(dev.notes?.length ? { graphErrors: dev.notes.slice(0, 3) } : {}),
+  }
 }
 
 function unknownSentence(keys) {
@@ -439,11 +450,13 @@ export async function deliveryStatus(payload, context) {
       },
       ...lists,
       couldNotRead: pick(({ f }) => f.code === 'unknown'),
+      ...sourceInfo(city, dev),
       buildings: city.buildings
         .filter((b) => b.code.open || b.code.merged || b.code.live)
         .map((b) => ({ name: b.name, epic: b.key, openPullRequests: b.code.open, mergedNotLive: b.code.merged, live: b.code.live, doneButNotLive: b.code.doneNotLive })),
       notes: [
         'Live means a successful deployment to a production environment.',
+        'Issues in fromJiraDevelopmentSummary were read from Jira\'s Development summary because the Teamwork Graph could not fill them in; it has no pull request titles or links.',
         'Issues with no linked pull request or deployment are counted in noCodeLinked; that does not mean the work is missing.',
       ],
     })

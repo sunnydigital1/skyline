@@ -204,7 +204,8 @@ for (const x of bl.blocked) {
     }
   }
 
-  // When the graph can't be read, nothing about delivery is stated.
+  // When the graph can't be read and there's no fallback, nothing about delivery is stated.
+  graph.devField = false
   for (const mode of ['errors', 'empty', 'throw']) {
     graph.mode = mode
     const u = await actions.deliveryStatus({ projectKey: 'PAY' }, ctx)
@@ -216,10 +217,29 @@ for (const x of bl.blocked) {
   }
   graph.mode = 'ok'
 
+  // With Jira's Development field available, a failed graph falls back to it, and says so.
+  graph.devField = true
+  for (const mode of ['errors', 'throw']) {
+    graph.mode = mode
+    const f = await actions.deliveryStatus({ projectKey: 'PAY' }, ctx)
+    checkGrounding(`delivery fallback (${mode})`, f)
+    check(`delivery fallback (${mode}): available`, f.available === true)
+    check(`delivery fallback (${mode}): live matches a raw recount`, f.counts.live === d.counts.live)
+    check(`delivery fallback (${mode}): open PRs match a raw recount`, f.counts.openPullRequests === d.counts.openPullRequests)
+    check(`delivery fallback (${mode}): merged-not-live matches`, f.counts.mergedNotLive === d.counts.mergedNotLive)
+    check(`delivery fallback (${mode}): done-not-live matches`, f.counts.doneButNotLive === d.counts.doneButNotLive)
+    const withCode = new Set([...f.live, ...f.openPullRequests, ...f.mergedNotLive].map((x) => x.key))
+    check(`delivery fallback (${mode}): every issue with code is marked as from the Development summary`, [...withCode].every((k) => (f.fromJiraDevelopmentSummary || []).includes(k)))
+    check(`delivery fallback (${mode}): the graph error is reported`, f.graphErrors?.length > 0)
+    check(`delivery fallback (${mode}): no invented PR links or titles`, [...f.live, ...f.openPullRequests, ...f.mergedNotLive].every((x) => !x.pullRequest?.link && !x.pullRequest?.title))
+  }
+  graph.mode = 'ok'
+
   // One issue's record comes back broken: only that issue is unknown, everything else still counts.
   const victim = d.live[0].key
   graph.mode = 'partial'
   graph.partialKey = victim
+  graph.devField = false
   const p = await actions.deliveryStatus({ projectKey: 'PAY' }, ctx)
   checkGrounding('delivery (partial)', p)
   check('delivery (partial): still available', p.available === true)
@@ -230,6 +250,10 @@ for (const x of bl.blocked) {
   check('delivery (partial): every issue is counted once', p.counts.live + p.counts.openPullRequests + p.counts.mergedNotLive + p.counts.noCodeLinked + p.counts.couldNotRead === raw.issues)
   const po = await actions.cityOverview({ projectKey: 'PAY' }, ctx)
   check('delivery (partial): overview agrees', po.delivery.available && po.delivery.counts.couldNotRead === 1 && po.delivery.counts.live === p.counts.live)
+  graph.devField = true
+  const pf = await actions.deliveryStatus({ projectKey: 'PAY' }, ctx)
+  check('delivery (partial + fallback): the broken issue is filled from the Development summary', pf.counts.couldNotRead === 0 && pf.fromJiraDevelopmentSummary?.length === 1 && pf.fromJiraDevelopmentSummary[0] === victim)
+  check('delivery (partial + fallback): counts match the healthy graph', pf.counts.live === d.counts.live && pf.counts.openPullRequests === d.counts.openPullRequests)
   graph.mode = 'ok'
   check('delivery: operation name follows the company_operation rule', graph.calls.every((c) => /^[a-z]{3,}_[A-Za-z]{4,}$/.test(c.operationName)))
 }

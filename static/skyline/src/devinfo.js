@@ -94,6 +94,55 @@ export function readBatch(request, body) {
   return { byKey, unknown: [...bad], errors: messages }
 }
 
+/* ---------- Fallback: Jira's own Development summary ---------- */
+
+/**
+ * When the Teamwork Graph can't fill in an issue, Skyline falls back to Jira's Development field
+ * (the summary behind the Development panel on an issue). It has less detail: the overall pull
+ * request state and the environments deployed to, without titles or links.
+ */
+export const DEV_FIELD_TYPE = 'com.atlassian.jira.plugins.jira-development-integration-plugin:devsummarycf'
+
+/** The Development field's id from /rest/api/3/field, or null. */
+export const devFieldId = (fields) => (fields || []).find((f) => f?.schema?.custom === DEV_FIELD_TYPE)?.id || null
+
+/**
+ * Reads one Development field value into { pullRequests, deployments, via }, or null when it says
+ * nothing. The value looks like "{pullrequest={...}, json={"cachedValue":{"summary":{...}}}}".
+ */
+export function readDevSummary(value) {
+  if (!value) return null
+  let json = value
+  if (typeof value === 'string') {
+    const at = value.indexOf('json=')
+    if (at < 0) return null
+    try {
+      json = JSON.parse(value.slice(at + 5, value.lastIndexOf('}')))
+    } catch {
+      return null
+    }
+  }
+  const summary = json?.cachedValue?.summary
+  if (!summary) return null
+  const pr = summary.pullrequest?.overall
+  const dep = summary['deployment-environment']?.overall
+  const pullRequests =
+    pr && pr.count > 0 ? [{ id: 'jira-dev-summary', number: '', title: '', status: String(pr.state || (pr.open ? 'OPEN' : 'UNKNOWN')).toUpperCase(), url: '', updated: pr.lastUpdated || '' }] : []
+  const deployments =
+    dep && dep.count > 0
+      ? (dep.topEnvironments || []).map((e) => ({
+          id: 'jira-dev-summary',
+          name: '',
+          state: dep.successfulCount > 0 ? 'SUCCESSFUL' : 'UNKNOWN',
+          environment: e.title || '',
+          environmentType: String(e.type || '').toUpperCase(),
+          url: '',
+          updated: dep.lastUpdated || '',
+        }))
+      : []
+  return { pullRequests, deployments, via: 'jira-dev-summary' }
+}
+
 /** True when a deployment counts as "live": a successful production deployment. */
 const isLive = (d) => d.state === 'SUCCESSFUL' && (d.environmentType === 'PRODUCTION' || /prod/i.test(d.environment))
 

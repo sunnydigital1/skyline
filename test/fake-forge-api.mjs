@@ -30,6 +30,11 @@ export const route = (strings, ...values) => strings.reduce((out, s, i) => out +
 const json = (body, status = 200) => ({ ok: status < 400, status, json: async () => body, text: async () => JSON.stringify(body) })
 
 function matchJql(jql) {
+  const keyList = /key in \(([^)]*)\)/.exec(jql)?.[1]
+  if (keyList) {
+    const wanted = new Set(keyList.split(',').map((k) => k.trim()))
+    return issues.filter((i) => wanted.has(i.key))
+  }
   const project = /project = "([^"]+)"/.exec(jql)?.[1]
   const updated = /updated >= -(\d+)d/.exec(jql)?.[1]
   return issues.filter((i) => i.key.startsWith(`${project}-`) && (!updated || Date.parse(i.fields.updated || i.fields.created) >= Date.now() - updated * 86400000))
@@ -41,7 +46,12 @@ async function requestJira(path, options = {}) {
   if (path.startsWith('/rest/api/3/project/search')) return json({ values: [{ key: 'PAY', name: 'Payments App' }, { key: 'OPS', name: 'Ops Board' }] })
   if (path === '/rest/api/3/project/PAY') return json({ key: 'PAY', name: 'Payments App' })
   if (path.startsWith('/rest/api/3/project/')) return json({ errorMessages: ['No project'] }, 404)
-  if (path === '/rest/api/3/search/jql') return json({ issues: matchJql(body.jql) })
+  if (path === '/rest/api/3/field') return json(graph.devField ? [{ id: 'customfield_10000', name: 'Development', schema: { custom: 'com.atlassian.jira.plugins.jira-development-integration-plugin:devsummarycf' } }] : [{ id: 'summary', name: 'Summary' }])
+  if (path === '/rest/api/3/search/jql') {
+    const found = matchJql(body.jql)
+    if (!body.fields?.includes('customfield_10000')) return json({ issues: found })
+    return json({ issues: await Promise.all(found.map(async (i) => ({ key: i.key, id: i.id, fields: { customfield_10000: await devSummaryValue(i) } }))) })
+  }
   if (path === '/rest/api/3/status') return json(Object.entries(NAMES).map(([id, name]) => ({ id, name, statusCategory: { key: { 1: 'new', 3: 'indeterminate', 4: 'indeterminate', 10001: 'done' }[id] } })))
   if (path === '/rest/api/3/changelog/bulkfetch') {
     return json({
@@ -73,7 +83,23 @@ async function requestJira(path, options = {}) {
  *   'partial' - one issue's pull request comes back null with a path error (seen on a real site:
  *               "The field at path '/p9/edges[0]/node' was declared as a non null type...")
  */
-export const graph = { mode: 'ok', calls: [] }
+export const graph = { mode: 'ok', calls: [], devField: true }
+
+/** Jira's Development field value for an issue, built from the same sample pull requests and deployments. */
+async function devSummaryValue(issue) {
+  const { byKey } = await client.delivery([{ key: issue.key, id: issue.id }])
+  const dev = byKey.get(issue.key)
+  if (!dev) return '{}'
+  const pr = dev.pullRequests[0]
+  const summary = {}
+  if (pr) summary.pullrequest = { overall: { count: dev.pullRequests.length, state: pr.status, open: pr.status === 'OPEN' || pr.status === 'DRAFT', lastUpdated: pr.updated } }
+  if (dev.deployments.length) {
+    summary['deployment-environment'] = {
+      overall: { count: dev.deployments.length, successfulCount: dev.deployments.filter((d) => d.state === 'SUCCESSFUL').length, topEnvironments: dev.deployments.map((d) => ({ title: d.environment })) },
+    }
+  }
+  return `{pullrequest={dataType=pullrequest, state=${pr?.status}, stateCount=1}, json=${JSON.stringify({ cachedValue: { errors: [], summary }, isStale: false })}}`
+}
 const keyOfId = new Map(issues.map((i) => [String(i.id), i.key]))
 
 async function requestTeamworkGraph(query, variables = {}, operationName) {

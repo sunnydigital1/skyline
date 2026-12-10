@@ -6,6 +6,7 @@
  */
 import api, { route } from '@forge/api'
 import { ISSUE_FIELDS } from '../../static/skyline/src/model.js'
+import { devFieldId } from '../../static/skyline/src/devinfo.js'
 
 async function call(path, options = {}) {
   const res = await api.asUser().requestJira(path, {
@@ -95,6 +96,16 @@ export async function statusChanges(issues) {
     } while (nextPageToken)
   }
   return out.sort((a, b) => a.at - b.at)
+}
+
+/** Jira's Development field value for each key: Map<key, value>. Empty if the field isn't there. */
+export async function devSummaries(keys) {
+  const out = new Map()
+  if (!keys.length) return out
+  const fieldId = devFieldId(await call(route`/rest/api/3/field`))
+  if (!fieldId) return out
+  for (const issue of await search(`key in (${keys.join(',')})`, { fields: [fieldId] })) out.set(issue.key, issue.fields?.[fieldId])
+  return out
 }
 
 /** Adds a plain-text comment to an issue, as the person chatting. */

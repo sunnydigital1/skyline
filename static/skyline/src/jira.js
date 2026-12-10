@@ -5,7 +5,7 @@
  * user. That means Skyline only ever sees issues the viewer is already allowed to see.
  */
 import { requestJira, requestTeamworkGraph } from '@forge/bridge'
-import { deliveryRequests, readBatch } from './devinfo.js'
+import { deliveryRequests, readBatch, devFieldId, readDevSummary } from './devinfo.js'
 import { ISSUE_FIELDS } from './model.js'
 
 export { ISSUE_FIELDS }
@@ -122,7 +122,30 @@ export const jiraClient = {
         }
       }),
     )
-    return { byKey, ok: unknown.size < floors.length, unknown: [...unknown], notes }
+    // Fill what the graph couldn't read from Jira's Development summary (less detail, same states).
+    const fallback = []
+    if (unknown.size) {
+      try {
+        const fieldId = devFieldId(await jiraJson('/rest/api/3/field'))
+        const keys = [...unknown]
+        for (let i = 0; fieldId && i < keys.length; i += 100) {
+          const body = await jiraJson('/rest/api/3/search/jql', {
+            method: 'POST',
+            body: JSON.stringify({ jql: `key in (${keys.slice(i, i + 100).join(',')})`, fields: [fieldId], maxResults: 100 }),
+          })
+          for (const issue of body.issues || []) {
+            const dev = readDevSummary(issue.fields?.[fieldId])
+            if (!dev) continue
+            byKey.set(issue.key, dev)
+            unknown.delete(issue.key)
+            fallback.push(issue.key)
+          }
+        }
+      } catch (err) {
+        notes.push(`Jira development summary: ${err.message}`)
+      }
+    }
+    return { byKey, ok: unknown.size < floors.length, unknown: [...unknown], fallback, notes }
   },
 
 

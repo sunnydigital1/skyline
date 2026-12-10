@@ -6,7 +6,8 @@
  * view, so the agent and the 3D city always agree about what is live.
  */
 import api from '@forge/api'
-import { deliveryRequests, readBatch, OPERATION } from '../../static/skyline/src/devinfo.js'
+import { deliveryRequests, readBatch, readDevSummary, OPERATION } from '../../static/skyline/src/devinfo.js'
+import { devSummaries } from './jira.js'
 
 const TIMEOUT_MS = 8000 // Rovo gives up on an action after about 20 seconds; leave room for Jira.
 const PARALLEL = 3 // requests in flight at once (Teamwork Graph allows about 128 calls per 20s)
@@ -68,5 +69,20 @@ export async function delivery(cloudId, floors) {
     for (const r of pending) r.keys.forEach((k) => unknown.add(k))
   }
   for (const k of unknown) byKey.delete(k)
-  return { byKey, ok: unknown.size < floors.length, unknown: [...unknown], notes: [...new Set(notes)] }
+  // Fill what the graph couldn't read from Jira's Development summary.
+  const fallback = []
+  if (unknown.size) {
+    try {
+      for (const [k, v] of await devSummaries([...unknown])) {
+        const dev = readDevSummary(v)
+        if (!dev) continue
+        byKey.set(k, dev)
+        unknown.delete(k)
+        fallback.push(k)
+      }
+    } catch (err) {
+      notes.push(`Jira development summary: ${err.message}`)
+    }
+  }
+  return { byKey, ok: unknown.size < floors.length, unknown: [...unknown], fallback, notes: [...new Set(notes)].map((n) => String(n).slice(0, 300)) }
 }
