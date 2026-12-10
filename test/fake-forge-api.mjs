@@ -80,6 +80,7 @@ async function requestJira(path, options = {}) {
  *   'errors' - HTTP 200 with an errors array (e.g. "User is not permitted to query this organization")
  *   'empty'  - HTTP 200, data with every field empty and an error (rate limited)
  *   'throw'  - the call itself fails
+ *   'deploysFail' - pull requests come back, but every issue's deployments fail (seen on a real site)
  *   'partial' - one issue's pull request comes back null with a path error (seen on a real site:
  *               "The field at path '/p9/edges[0]/node' was declared as a non null type...")
  */
@@ -117,6 +118,15 @@ async function requestTeamworkGraph(query, variables = {}, operationName) {
         node: { __typename: 'ExternalDeployment', id: d.id, displayName: d.name, state: d.state, url: d.url, lastUpdatedAt: d.updated, environment: { displayName: d.environment, type: d.environmentType } },
       })),
     }
+  }
+  if (graph.mode === 'deploysFail') {
+    const errors = []
+    for (const { i } of floors) {
+      if (!data[`d${i}`].edges.length) continue
+      data[`d${i}`] = null
+      errors.push({ message: `The field at path '/d${i}/edges[0]/node' was declared as a non null type`, path: [`d${i}`, 'edges', 0, 'node'] })
+    }
+    return json(errors.length ? { data, errors } : { data })
   }
   if (graph.mode === 'partial') {
     const hit = floors.find((f) => f.key === graph.partialKey)

@@ -218,7 +218,23 @@ function spiralSlots(count) {
 
 const FIREWORK_COLORS = [0xffd166, 0x5eead4, 0xff7aa2, 0x9cc4ff, 0xffffff, 0xff9f43]
 /** Code status lights: pull request open, merged but not live, live in production. */
-const CODE_COLORS = { open: 0x4ea1ff, merged: 0xb48cff, live: 0x5cf0a4 }
+const CODE_COLORS = { open: 0x2f8cff, merged: 0xa25cff, live: 0x1fe07a }
+
+/** A soft round glow, shared by every code light's halo. */
+function makeGlowTexture() {
+  const c = document.createElement('canvas')
+  c.width = c.height = 64
+  const g = c.getContext('2d')
+  const grad = g.createRadialGradient(32, 32, 0, 32, 32, 32)
+  grad.addColorStop(0, 'rgba(255,255,255,1)')
+  grad.addColorStop(0.25, 'rgba(255,255,255,0.55)')
+  grad.addColorStop(1, 'rgba(255,255,255,0)')
+  g.fillStyle = grad
+  g.fillRect(0, 0, 64, 64)
+  const tex = new THREE.CanvasTexture(c)
+  tex.colorSpace = THREE.SRGBColorSpace
+  return tex
+}
 
 const FLASH_COLORS = { done: 0xffd27a, started: 0x7fb2ff, review: 0x5ee7ff, blocked: 0xff5a4a, risk: 0xffb03a, pr: 0x4ea1ff, merged: 0xb48cff, live: 0x5cf0a4 }
 
@@ -365,7 +381,8 @@ export function createCityScene(container, { onSelect } = {}) {
   // The glowing "under inspection" band on floors waiting for review.
   const bandGeo = new THREE.BoxGeometry(FOOT + 0.09, 0.07, FOOT + 0.09)
   // The small code-status light on a floor's front corner (from the Teamwork Graph).
-  const lampGeo = new THREE.BoxGeometry(0.17, 0.17, 0.17)
+  const lampGeo = new THREE.BoxGeometry(0.28, 0.28, 0.28)
+  const glowTex = makeGlowTexture()
   floorGeo.userData.shared = edgeGeo.userData.shared = bandGeo.userData.shared = lampGeo.userData.shared = true
 
   function disposeTree(root) {
@@ -466,13 +483,18 @@ export function createCityScene(container, { onSelect } = {}) {
         mesh.add(new THREE.LineSegments(edgeGeo, new THREE.LineBasicMaterial({ color: 0xe6edf7, transparent: true, opacity: 0.6 })))
       }
       if (floor.code && floor.code !== 'none') {
-        const color = CODE_COLORS[floor.code]
-        const lampMat = new THREE.MeshStandardMaterial({ color, emissive: color, roughness: 0.3 })
-        windowMaterials.push({ mat: lampMat, base: 1.5, minimum: 0.9 })
+        // A solid, unlit light (so the color stays true day and night) with a soft halo around it.
+        const color = new THREE.Color(CODE_COLORS[floor.code])
+        const lampMat = new THREE.MeshBasicMaterial({ color, toneMapped: false })
         const lamp = new THREE.Mesh(lampGeo, lampMat)
-        lamp.position.set(FOOT / 2 + 0.03, 0, FOOT / 2 + 0.03)
-        mesh.add(lamp)
-        if (floor.doneNotLive) lamps.push({ mat: lampMat, owner: b.id })
+        lamp.position.set(FOOT / 2 + 0.06, 0, FOOT / 2 + 0.06)
+        const haloMat = new THREE.SpriteMaterial({ map: glowTex, color, transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false })
+        const halo = new THREE.Sprite(haloMat)
+        halo.geometry.userData.shared = true // three.js shares one geometry across all sprites
+        halo.scale.setScalar(0.95)
+        halo.position.copy(lamp.position)
+        mesh.add(lamp, halo)
+        if (floor.doneNotLive) lamps.push({ mat: lampMat, halo: haloMat, base: color.clone(), owner: b.id })
       }
       if (floor.review) {
         const bandMat = new THREE.MeshStandardMaterial({ color: 0x7ff0ff, emissive: 0x3fe0ff, roughness: 0.3 })
@@ -887,8 +909,11 @@ export function createCityScene(container, { onSelect } = {}) {
       b.scale.setScalar(0.85 + pulse * 0.3)
     }
     // Blink: on for most of a second, then a short dip, so it reads as "attention" without strobing.
-    const blink = Math.sin((now - start) / 180) > -0.35 ? 2.2 : 0.25
-    for (const l of lamps) l.mat.emissiveIntensity = blink
+    const on = Math.sin((now - start) / 180) > -0.35
+    for (const l of lamps) {
+      l.mat.color.copy(l.base).multiplyScalar(on ? 1 : 0.2)
+      l.halo.opacity = on ? 0.85 : 0.05
+    }
     skyDecor.update(camera, dt, now)
     if (fireworks.length) updateFireworks(now, dt)
     if (flashes.length || ripples.length) updateFlashes(now)

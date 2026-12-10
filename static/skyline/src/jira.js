@@ -5,7 +5,7 @@
  * user. That means Skyline only ever sees issues the viewer is already allowed to see.
  */
 import { requestJira, requestTeamworkGraph } from '@forge/bridge'
-import { deliveryRequests, readBatch, devFieldId, readDevSummary } from './devinfo.js'
+import { deliveryRequests, readBatch, devFieldId, applyFallback } from './devinfo.js'
 import { ISSUE_FIELDS } from './model.js'
 
 export { ISSUE_FIELDS }
@@ -106,48 +106,45 @@ export const jiraClient = {
   async delivery(floors, cloudId) {
     const byKey = new Map()
     const notes = []
-    const unknown = new Set()
-    if (!cloudId || !floors.length) return { byKey, ok: false, unknown: floors.map((f) => f.key), notes: ['No site id available.'] }
-    const requests = deliveryRequests(cloudId, floors)
-    await Promise.all(
-      requests.map(async (r) => {
-        try {
-          const out = readBatch(r, await requestTeamworkGraph(r.query, r.variables))
-          for (const [k, v] of out.byKey) byKey.set(k, v)
-          out.unknown.forEach((k) => unknown.add(k))
-          notes.push(...out.errors)
-        } catch (err) {
-          r.keys.forEach((k) => unknown.add(k))
-          notes.push(err.message)
-        }
-      }),
-    )
+    const missing = new Map()
+    const missAll = (keys) => keys.forEach((k) => missing.set(k, new Set(['p', 'd'])))
+    if (!floors.length) return { byKey, ok: true, unknown: [], fallback: [], notes }
+    if (!cloudId) missAll(floors.map((f) => f.key))
+    else {
+      await Promise.all(
+        deliveryRequests(cloudId, floors).map(async (r) => {
+          try {
+            const out = readBatch(r, await requestTeamworkGraph(r.query, r.variables))
+            for (const [k, v] of out.byKey) byKey.set(k, v)
+            for (const [k, parts] of out.missing) missing.set(k, new Set([...(missing.get(k) || []), ...parts]))
+            notes.push(...out.errors)
+          } catch (err) {
+            missAll(r.keys)
+            notes.push(err.message)
+          }
+        }),
+      )
+    }
     // Fill what the graph couldn't read from Jira's Development summary (less detail, same states).
-    const fallback = []
-    if (unknown.size) {
+    const values = new Map()
+    if (missing.size) {
       try {
         const fieldId = devFieldId(await jiraJson('/rest/api/3/field'))
-        const keys = [...unknown]
+        const keys = [...missing.keys()]
         for (let i = 0; fieldId && i < keys.length; i += 100) {
           const body = await jiraJson('/rest/api/3/search/jql', {
             method: 'POST',
             body: JSON.stringify({ jql: `key in (${keys.slice(i, i + 100).join(',')})`, fields: [fieldId], maxResults: 100 }),
           })
-          for (const issue of body.issues || []) {
-            const dev = readDevSummary(issue.fields?.[fieldId])
-            if (!dev) continue
-            byKey.set(issue.key, dev)
-            unknown.delete(issue.key)
-            fallback.push(issue.key)
-          }
+          for (const issue of body.issues || []) values.set(issue.key, issue.fields?.[fieldId])
         }
       } catch (err) {
         notes.push(`Jira development summary: ${err.message}`)
       }
     }
-    return { byKey, ok: unknown.size < floors.length, unknown: [...unknown], fallback, notes }
+    const { fallback, unknown } = applyFallback(byKey, missing, values)
+    return { byKey, ok: unknown.length < floors.length, unknown, fallback, notes }
   },
-
 
   /**
    * A cheap "has anything changed?" check for live updates: the most recently updated issue

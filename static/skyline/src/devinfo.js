@@ -71,27 +71,57 @@ export function readDelivery(request, data) {
 
 /**
  * Reads one batch's full GraphQL answer, tolerating partial failures.
- * An error whose path starts at one issue's field (like "p9" or "d3") only makes that issue
- * unknown; an error with no path, or no data at all, makes the whole batch unknown.
- * Returns { byKey, unknown: [keys], errors: [messages] }.
+ * Each issue has two parts: pull requests (field "p<n>") and deployments ("d<n>"). An error whose
+ * path starts at one of those fields only marks that part as missing; an error with no path, or
+ * no data at all, marks every part of the batch as missing.
+ * Returns { byKey, missing: Map<key, Set<'p'|'d'>>, errors: [messages] }.
  */
 export function readBatch(request, body) {
   const errors = body?.errors || []
   const messages = errors.map((e) => e?.message || 'Teamwork Graph error')
+  const missing = new Map()
+  const miss = (key, part) => {
+    if (!missing.has(key)) missing.set(key, new Set())
+    missing.get(key).add(part)
+  }
   const data = body?.data
-  if (!data) return { byKey: new Map(), unknown: [...request.keys], errors: messages.length ? messages : ['No data returned'] }
-  const bad = new Set()
-  let wholeBatch = false
+  let wholeBatch = !data
   for (const e of errors) {
-    const alias = Array.isArray(e?.path) ? String(e.path[0] ?? '') : ''
-    const m = /^[pd](\d+)$/.exec(alias)
-    if (m && request.keys[Number(m[1])]) bad.add(request.keys[Number(m[1])])
+    const m = /^([pd])(\d+)$/.exec(Array.isArray(e?.path) ? String(e.path[0] ?? '') : '')
+    if (m && request.keys[Number(m[2])]) miss(request.keys[Number(m[2])], m[1])
     else wholeBatch = true
   }
-  if (wholeBatch) return { byKey: new Map(), unknown: [...request.keys], errors: messages }
-  const byKey = readDelivery(request, data)
-  for (const k of bad) byKey.delete(k)
-  return { byKey, unknown: [...bad], errors: messages }
+  if (wholeBatch) {
+    for (const k of request.keys) ['p', 'd'].forEach((part) => miss(k, part))
+    return { byKey: new Map(), missing, errors: messages.length ? messages : ['No data returned'] }
+  }
+  return { byKey: readDelivery(request, data), missing, errors: messages }
+}
+
+/**
+ * Fills the parts the graph couldn't read from Jira's Development field values (Map<key, value>).
+ * Parts the graph did read are kept, so pull request titles and links survive.
+ * Returns { fallback: keys that used the Development summary, unknown: keys still unreadable }.
+ */
+export function applyFallback(byKey, missing, values) {
+  const fallback = []
+  const unknown = []
+  for (const [key, parts] of missing) {
+    const dev = readDevSummary(values?.get(key))
+    if (!dev) {
+      byKey.delete(key)
+      unknown.push(key)
+      continue
+    }
+    const graph = byKey.get(key) || { pullRequests: [], deployments: [] }
+    byKey.set(key, {
+      pullRequests: parts.has('p') ? dev.pullRequests : graph.pullRequests,
+      deployments: parts.has('d') ? dev.deployments : graph.deployments,
+      via: 'jira-dev-summary',
+    })
+    fallback.push(key)
+  }
+  return { fallback, unknown }
 }
 
 /* ---------- Fallback: Jira's own Development summary ---------- */

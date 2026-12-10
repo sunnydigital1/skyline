@@ -6,7 +6,7 @@
  * view, so the agent and the 3D city always agree about what is live.
  */
 import api from '@forge/api'
-import { deliveryRequests, readBatch, readDevSummary, OPERATION } from '../../static/skyline/src/devinfo.js'
+import { deliveryRequests, readBatch, applyFallback, OPERATION } from '../../static/skyline/src/devinfo.js'
 import { devSummaries } from './jira.js'
 
 const TIMEOUT_MS = 8000 // Rovo gives up on an action after about 20 seconds; leave room for Jira.
@@ -33,56 +33,54 @@ const withTimeout = (promise) =>
 
 /**
  * Pull requests and deployments for the given floors ({ key, id }).
- * Returns { byKey: Map<key, { pullRequests, deployments }>, ok, unknown: [keys], notes }.
- * The Teamwork Graph answers "successfully" with empty results when it can't read, so an issue
- * counts as read only when its part of the answer came back without errors. unknown lists the
- * issues that couldn't be read; ok is false only when nothing at all could be read.
+ * Returns { byKey: Map<key, { pullRequests, deployments }>, ok, unknown, fallback, notes }.
+ * The Teamwork Graph is the source. Any part of an issue it couldn't read (pull requests or
+ * deployments) is filled from Jira's Development summary; fallback lists those issues. unknown
+ * lists issues neither could read; ok is false only when nothing at all could be read.
  */
 export async function delivery(cloudId, floors) {
   const byKey = new Map()
   const notes = []
-  const unknown = new Set()
-  if (!cloudId) return { byKey, ok: false, unknown: floors.map((f) => f.key), notes: ['the site id was not available'] }
-  if (!floors.length) return { byKey, ok: true, unknown: [], notes }
-  const requests = deliveryRequests(cloudId, floors)
-  const pending = new Set(requests)
-  const run = async (r) => {
-    try {
-      const out = readBatch(r, await send(r))
-      for (const [k, v] of out.byKey) byKey.set(k, v)
-      out.unknown.forEach((k) => unknown.add(k))
-      notes.push(...out.errors)
-    } catch (err) {
-      r.keys.forEach((k) => unknown.add(k))
-      notes.push(err.message)
-    }
-    pending.delete(r)
-  }
-  try {
-    await withTimeout(
-      (async () => {
-        for (let i = 0; i < requests.length; i += PARALLEL) await Promise.all(requests.slice(i, i + PARALLEL).map(run))
-      })(),
-    )
-  } catch (err) {
-    notes.push(err.message)
-    for (const r of pending) r.keys.forEach((k) => unknown.add(k))
-  }
-  for (const k of unknown) byKey.delete(k)
-  // Fill what the graph couldn't read from Jira's Development summary.
-  const fallback = []
-  if (unknown.size) {
-    try {
-      for (const [k, v] of await devSummaries([...unknown])) {
-        const dev = readDevSummary(v)
-        if (!dev) continue
-        byKey.set(k, dev)
-        unknown.delete(k)
-        fallback.push(k)
+  const missing = new Map()
+  const missAll = (keys) => keys.forEach((k) => missing.set(k, new Set(['p', 'd'])))
+  if (!floors.length) return { byKey, ok: true, unknown: [], fallback: [], notes }
+  if (!cloudId) {
+    notes.push('the site id was not available')
+    missAll(floors.map((f) => f.key))
+  } else {
+    const requests = deliveryRequests(cloudId, floors)
+    const pending = new Set(requests)
+    const run = async (r) => {
+      try {
+        const out = readBatch(r, await send(r))
+        for (const [k, v] of out.byKey) byKey.set(k, v)
+        for (const [k, parts] of out.missing) missing.set(k, new Set([...(missing.get(k) || []), ...parts]))
+        notes.push(...out.errors)
+      } catch (err) {
+        missAll(r.keys)
+        notes.push(err.message)
       }
+      pending.delete(r)
+    }
+    try {
+      await withTimeout(
+        (async () => {
+          for (let i = 0; i < requests.length; i += PARALLEL) await Promise.all(requests.slice(i, i + PARALLEL).map(run))
+        })(),
+      )
+    } catch (err) {
+      notes.push(err.message)
+      for (const r of pending) missAll(r.keys)
+    }
+  }
+  let values = new Map()
+  if (missing.size) {
+    try {
+      values = await devSummaries([...missing.keys()])
     } catch (err) {
       notes.push(`Jira development summary: ${err.message}`)
     }
   }
-  return { byKey, ok: unknown.size < floors.length, unknown: [...unknown], fallback, notes: [...new Set(notes)].map((n) => String(n).slice(0, 300)) }
+  const { fallback, unknown } = applyFallback(byKey, missing, values)
+  return { byKey, ok: unknown.length < floors.length, unknown, fallback, notes: [...new Set(notes)].map((n) => String(n).slice(0, 300)) }
 }

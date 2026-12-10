@@ -235,6 +235,19 @@ for (const x of bl.blocked) {
   }
   graph.mode = 'ok'
 
+  // Pull requests come back but deployments fail: keep the graph's PR details, deployments from Jira.
+  graph.mode = 'deploysFail'
+  const df = await actions.deliveryStatus({ projectKey: 'PAY' }, ctx)
+  checkGrounding('delivery (deployments fail)', df)
+  check('delivery (deployments fail): live matches the healthy graph', df.counts.live === d.counts.live)
+  check('delivery (deployments fail): merged-not-live matches', df.counts.mergedNotLive === d.counts.mergedNotLive)
+  check('delivery (deployments fail): open PRs match', df.counts.openPullRequests === d.counts.openPullRequests)
+  check('delivery (deployments fail): done-not-live matches', df.counts.doneButNotLive === d.counts.doneButNotLive)
+  check('delivery (deployments fail): open PRs keep the graph\'s links and titles', df.openPullRequests.every((x) => x.pullRequest?.link && x.pullRequest?.title))
+  check('delivery (deployments fail): live issues keep their PR links from the graph', df.live.every((x) => !x.pullRequest || knownUrls.has(x.pullRequest.link)))
+  check('delivery (deployments fail): only issues with deployments are marked as from the Development summary', (df.fromJiraDevelopmentSummary || []).every((k) => deps(k).length > 0))
+  graph.mode = 'ok'
+
   // One issue's record comes back broken: only that issue is unknown, everything else still counts.
   const victim = d.live[0].key
   graph.mode = 'partial'

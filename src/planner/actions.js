@@ -390,7 +390,7 @@ function sourceInfo(city, dev) {
   const fallback = (dev.fallback || []).filter((k) => keys.has(k))
   return {
     ...(fallback.length ? { fromJiraDevelopmentSummary: fallback } : {}),
-    ...(dev.notes?.length ? { graphErrors: dev.notes.slice(0, 3) } : {}),
+    ...(dev.notes?.length ? { graphErrors: dev.notes.slice(0, 3).map((n) => n.slice(0, 120)) } : {}),
   }
 }
 
@@ -456,7 +456,7 @@ export async function deliveryStatus(payload, context) {
         .map((b) => ({ name: b.name, epic: b.key, openPullRequests: b.code.open, mergedNotLive: b.code.merged, live: b.code.live, doneButNotLive: b.code.doneNotLive })),
       notes: [
         'Live means a successful deployment to a production environment.',
-        'Issues in fromJiraDevelopmentSummary were read from Jira\'s Development summary because the Teamwork Graph could not fill them in; it has no pull request titles or links.',
+        'For issues in fromJiraDevelopmentSummary, the parts the Teamwork Graph could not fill in came from Jira\'s Development summary, which has no pull request titles or links.',
         'Issues with no linked pull request or deployment are counted in noCodeLinked; that does not mean the work is missing.',
       ],
     })

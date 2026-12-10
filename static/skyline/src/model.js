@@ -253,7 +253,7 @@ export function summarizeBuilding(b) {
 function deliveryLines(b) {
   if (!b.code) return []
   const lines = []
-  const label = { open: 'its pull request is still open', merged: "it's merged but not deployed to production" }
+  const label = { open: 'its pull request is still open', merged: 'its code is merged and not in production yet' }
   for (const f of b.floors.filter((x) => x.doneNotLive)) {
     lines.push({ tone: 'risk', text: `${f.key} is Done in Jira, but ${label[f.code]}.` })
   }
