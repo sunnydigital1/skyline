@@ -25,8 +25,7 @@ button { font: inherit; }
 
 .bar { display: flex; align-items: center; gap: 16px; padding: 10px 14px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
 .brand { display: flex; align-items: center; gap: 10px; min-width: 150px; }
-.logo { width: 28px; height: 28px; border-radius: 6px; background: linear-gradient(180deg, #3b7ddd 0 40%, #1d9e75 40% 100%); position: relative; }
-.logo::after { content: ''; position: absolute; left: 6px; right: 6px; bottom: 4px; height: 14px; background: repeating-linear-gradient(90deg, #fff 0 3px, transparent 3px 6px); opacity: 0.85; }
+.logo { width: 30px; height: 30px; border-radius: 7px; background: url("./skyline-logo.png") center / cover no-repeat; flex: none; }
 .brand-name { font-weight: 650; font-size: 15px; }
 .brand-sub { color: var(--text-3); font-size: 12px; }
 
@@ -217,3 +216,10 @@ button { font: inherit; }
 @keyframes k-blink { 50% { background: #2a3b33; } }
 @media (prefers-reduced-motion: reduce) { .k-blink { animation: none; } }
 .btn-icon { padding: 5px 10px; font-size: 16px; line-height: 1; }
+.tips { margin: 12px 14px 16px; padding: 12px 12px 10px; border-radius: 8px; background: #f6f3fe; border: 1px solid #e4dafb; }
+.tips h3 { margin: 0 0 8px; font-size: 12px; font-weight: 700; color: #5e2fb8; text-transform: uppercase; letter-spacing: 0.04em; }
+.tip { margin-bottom: 8px; }
+.tip strong { display: block; font-size: 12.5px; color: var(--text); }
+.tip p { margin: 2px 0 0; font-size: 12px; line-height: 1.45; color: var(--text-2); }
+.tip-link { border: none; background: none; padding: 0; color: var(--blue); font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; }
+.tip-link:hover { text-decoration: underline; }

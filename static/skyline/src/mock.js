@@ -70,7 +70,7 @@ function mockIssues() {
   return issues
 }
 
-export function createMockClient({ empty = false, demo = false, burst = false } = {}) {
+export function createMockClient({ empty = false, demo = false, burst = false, nocode = false } = {}) {
   let issues = empty ? [] : mockIssues()
   // ?burst: everything created in one go and moved seconds later, like a freshly seeded project.
   if (burst) {
@@ -183,6 +183,11 @@ export function createMockClient({ empty = false, demo = false, burst = false } 
      */
     async delivery(floors) {
       const byKey = new Map()
+      // ?nocode: a site with no GitHub, Bitbucket or GitLab connected (every issue reads back empty).
+      if (nocode) {
+        for (const f of floors) byKey.set(f.key, { pullRequests: [], deployments: [] })
+        return { byKey, ok: true, unknown: [], fallback: [], notes: [] }
+      }
       for (const f of floors) {
         const issue = issues.find((i) => i.key === f.key)
         if (!issue) continue

@@ -222,6 +222,40 @@ function renderOverview(panel) {
     })
     panel.append(row)
   }
+  const tips = renderTips()
+  if (tips) panel.append(tips)
+}
+
+/* ---------- Tips for features that need setup ---------- */
+
+// Shown under the overview only when they apply, so people know what else Skyline can do.
+const SETUP_HELP = 'https://github.com/sunnydigital1/skyline/blob/main/SUPPORT.md'
+let codeLinked = null // null until delivery status has been read; then whether any issue has linked code
+
+function renderTips() {
+  const tips = []
+  if (codeLinked === false) {
+    tips.push([
+      'Light up shipped work',
+      'Connect GitHub, Bitbucket or GitLab to Jira and use issue keys in branch names, commits or pull requests. Floors then show open pull requests, merged code and what is live in production.',
+    ])
+  }
+  if (rovoChecked && !rovoReady) {
+    tips.push(['Ask the City Planner', "Turn on Rovo for this site to chat with Skyline's agent about what's stuck, what changed and what has shipped."])
+  }
+  if (!tips.length) return null
+  const box = el('div', 'tips')
+  box.append(el('h3', null, 'Get more from Skyline'))
+  for (const [title, text] of tips) {
+    const tip = el('div', 'tip')
+    tip.append(el('strong', null, title), el('p', null, text))
+    box.append(tip)
+  }
+  const how = el('button', 'tip-link', 'How to set this up')
+  how.type = 'button'
+  how.addEventListener('click', () => router.open(SETUP_HELP).catch(() => {}))
+  box.append(how)
+  return box
 }
 
 /* ---------- City Planner (Rovo agent) ---------- */
@@ -230,6 +264,7 @@ function renderOverview(panel) {
 // when Rovo is switched on for the site.
 const PLANNER = { type: 'forge', agentKey: 'city-planner', agentName: 'City Planner' }
 let rovoReady = false
+let rovoChecked = false
 
 async function setupPlanner() {
   try {
@@ -237,9 +272,10 @@ async function setupPlanner() {
   } catch {
     rovoReady = false
   }
+  rovoChecked = true
   $('ask-planner').hidden = !rovoReady
   $('ask-planner').addEventListener('click', () => askPlanner(`How is the ${projectKey} project doing? Which buildings need attention?`))
-  if (rovoReady) renderPanel()
+  renderPanel()
 }
 
 function askPlanner(prompt) {
@@ -709,6 +745,8 @@ async function refreshDelivery() {
     for (const k of res.unknown || []) if (delivery?.has(k)) res.byKey.set(k, delivery.get(k))
     delivery = res.byKey
     const next = cityFrom(lastIssues)
+    const c = next.totals.code || {}
+    codeLinked = (c.open || 0) + (c.merged || 0) + (c.live || 0) > 0
     const diff = diffCities(city, next)
     city = next
     scene.setCity(city, { live: true, diff: first ? null : diff })
@@ -726,7 +764,7 @@ async function init() {
   if (MOCK) {
     const { createMockClient } = await import('./mock.js')
     const params = new URLSearchParams(location.search)
-    jira = createMockClient({ empty: params.has('empty'), demo: params.has('demo'), burst: params.has('burst') })
+    jira = createMockClient({ empty: params.has('empty'), demo: params.has('demo'), burst: params.has('burst'), nocode: params.has('nocode') })
     projectKey = 'PAY'
     cloudId = 'sample-cloud'
     $('project-name').textContent = 'Payments App (sample data)'
