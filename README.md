@@ -82,6 +82,6 @@ Rovo needs a site with Rovo switched on; a Forge demo site (`forge site provisio
 
 ## Privacy and support
 
-Skyline stores nothing and sends nothing outside Atlassian. See the [privacy policy](PRIVACY.md).
+Skyline stores nothing and sends nothing outside Atlassian. See the [privacy policy](PRIVACY.md) and [terms of use](TERMS.md).
 
 Questions, bugs and ideas: [open an issue](https://github.com/sunnydigital1/skyline/issues). The [support page](SUPPORT.md) answers the common ones, including why delivery lights need GitHub, Bitbucket or GitLab connected to Jira (and, for private repositories, each person's GitHub account linked).
