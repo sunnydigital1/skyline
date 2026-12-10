@@ -19,12 +19,14 @@ modules:
         - What's blocking us right now?
         - What changed this week?
         - Write a standup update for the team
+        - What's done in Jira but not live yet?
       followUpPrompt: Suggest one or two short follow-up questions about this project's epics, blockers or recent changes.
       actions:
         - get-city-overview
         - get-building-report
         - get-recent-changes
         - find-blockers
+        - get-delivery-status
         - comment-on-issue
 
   # The same read actions as MCP tools, for custom agents in Rovo Studio and outside AI clients.
@@ -36,6 +38,7 @@ modules:
         - get-building-report
         - get-recent-changes
         - find-blockers
+        - get-delivery-status
 
   action:
     - key: get-city-overview
@@ -101,6 +104,19 @@ modules:
           type: string
           required: false
           description: Jira project key or name. Leave empty to use the current or only project.
+    - key: get-delivery-status
+      name: Get delivery status
+      function: planner-delivery
+      actionVerb: GET
+      description: >
+        What has shipped: pull requests and deployments linked to each issue (Teamwork Graph).
+        Lists issues Done but not live, live but not Done, open PRs and merged-not-live work.
+      inputs:
+        projectKey:
+          title: Project
+          type: string
+          required: false
+          description: Jira project key or name. Leave empty to use the current or only project.
     - key: comment-on-issue
       name: Comment on an issue
       function: planner-comment
@@ -131,6 +147,8 @@ modules:
       handler: index.getRecentChanges
     - key: planner-blockers
       handler: index.getBlockers
+    - key: planner-delivery
+      handler: index.getDeliveryStatus
     - key: planner-comment
       handler: index.addIssueComment
 
@@ -150,6 +168,10 @@ permissions:
     - write:jira-work
     # Find teammates to give the sample city's issues owners.
     - read:jira-user
+    # Teamwork Graph: the pull requests and deployments linked to each issue (read only).
+    - read:graph:issue:jira
+    - read:graph:pull-request:external
+    - read:graph:deployment:external
   content:
     styles:
       - unsafe-inline

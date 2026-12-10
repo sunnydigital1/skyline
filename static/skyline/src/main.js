@@ -5,6 +5,7 @@
 import { view, router, rovo } from '@forge/bridge'
 import { jiraClient } from './jira.js'
 import { buildCity, diffCities, summarizeBuilding } from './model.js'
+import { attachDelivery, codeText, CODE_LABEL } from './devinfo.js'
 import { createCityScene } from './scene.js'
 import { seedSampleCity } from './seed.js'
 import { SAMPLE_EPICS, SAMPLE_LOOSE } from './sample.js'
@@ -24,6 +25,16 @@ const el = (tag, cls, text) => {
 let jira = jiraClient
 let projectKey = null
 let city = null
+let cloudId = null
+let lastIssues = [] // the issues behind the current city, so delivery status can be re-applied
+let delivery = null // Map<issueKey, {pullRequests, deployments}> from the Teamwork Graph
+let deliveryBusy = false
+
+/** Builds the city from issues, with the latest known delivery status attached. */
+function cityFrom(issues) {
+  const c = buildCity(issues)
+  return delivery ? attachDelivery(c, delivery) : c
+}
 let selected = null
 const scene = createCityScene($('stage'), {
   onSelect: (id) => {
@@ -132,6 +143,8 @@ function renderStats() {
   if (t.review) items.push(stat('review', t.review, 'in review'))
   if (t.blocked) items.push(stat('blocked', t.blocked, 'blocked'))
   if (t.atRisk) items.push(stat('risk', t.atRisk, 'at risk'))
+  if (t.code?.doneNotLive) items.push(stat('notlive', t.code.doneNotLive, 'done, not live'))
+  if (t.code?.live) items.push(stat('live', t.code.live, 'live'))
   $('stats').replaceChildren(...items)
 }
 
@@ -162,6 +175,12 @@ function issueRow(floor) {
   top.append(el('span', 'row-key', floor.key), el('span', 'row-name', floor.summary))
   const sub = el('div', 'row-sub')
   sub.append(statusPill(floor), ...riskPills(floor))
+  if (floor.code && floor.code !== 'none') {
+    const pill = el('span', `pill pill-code-${floor.doneNotLive ? 'warn' : floor.code}`, floor.doneNotLive ? `Done, not live: ${codeText(floor)}` : codeText(floor))
+    const pr = floor.codeDetail?.pullRequest
+    pill.title = [CODE_LABEL[floor.code], pr?.title].filter(Boolean).join(' · ')
+    sub.append(pill)
+  }
   if (floor.assignee) sub.append(el('span', 'pill', floor.assignee))
   row.append(top, sub)
   row.title = `Open ${floor.key} in Jira`
@@ -188,6 +207,7 @@ function renderOverview(panel) {
     if (b.blocked) notes.push(el('span', 'pill pill-blocked', `${b.blocked} blocked`))
     if (b.atRisk) notes.push(el('span', 'pill pill-risk', `${b.atRisk} at risk`))
     if (b.review) notes.push(el('span', 'pill pill-review', `${b.review} in review`))
+    if (b.code?.doneNotLive) notes.push(el('span', 'pill pill-code-warn', `${b.code.doneNotLive} done, not live`))
     if (notes.length) {
       const sub = el('div', 'row-sub')
       sub.append(...notes)
@@ -303,6 +323,9 @@ const TOAST_TEXT = {
   done: 'done',
   started: 'started',
   review: 'moved to review',
+  pr: 'has an open pull request',
+  merged: 'was merged (not live yet)',
+  live: 'is live in production',
   reopened: 'reopened',
   added: 'added',
   blocked: 'is blocked',
@@ -355,7 +378,8 @@ async function checkForChanges() {
     setLive(true)
     if (fp === fingerprint) return
     const issues = await jira.issues(projectKey)
-    const next = buildCity(issues)
+    lastIssues = issues
+    const next = cityFrom(issues)
     fingerprint = fp
     // Going from an empty project to a city (or back) uses the normal full load.
     if (!city.buildings.length || !next.buildings.length) {
@@ -389,8 +413,14 @@ function setupLegend() {
 
 function setupLive() {
   setInterval(checkForChanges, LIVE_EVERY_MS)
+  // Code status lives in GitHub/Bitbucket/GitLab, not in the issue, so it has its own check.
+  setInterval(refreshDelivery, 45 * 1000)
   // Coming back to the tab after moving work elsewhere: check straight away.
-  document.addEventListener('visibilitychange', () => !document.hidden && checkForChanges())
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) return
+    checkForChanges()
+    refreshDelivery()
+  })
 }
 
 /* ---------- Time of day ---------- */
@@ -600,7 +630,8 @@ function stopTimelapse() {
   document.querySelector('.app').classList.remove('replaying')
   $('timelapse').classList.remove('active')
   // Back to the city as it is now.
-  const next = buildCity(tl.issues)
+  lastIssues = tl.issues
+  const next = cityFrom(tl.issues)
   const diff = diffCities(city, next)
   city = next
   scene.setCity(city, { live: true, diff })
@@ -640,7 +671,8 @@ async function load() {
     // Take the fingerprint first, so a change made while issues load is caught on the next check.
     fingerprint = await jira.fingerprint(projectKey).catch(() => null)
     const issues = await jira.issues(projectKey)
-    city = buildCity(issues)
+    lastIssues = issues
+    city = cityFrom(issues)
     if (!city.buildings.length) {
       scene.setCity(city)
       $('stats').replaceChildren()
@@ -652,9 +684,39 @@ async function load() {
     renderStats()
     renderPanel()
     hideOverlay()
+    refreshDelivery()
   } catch (err) {
     console.error(err)
     showError(err)
+  }
+}
+
+/**
+ * Reads pull requests and deployments for every floor from the Teamwork Graph and applies them.
+ * The first time, the city just updates quietly; after that, changes flash and get a notice
+ * ("PAY-181 is live in production"). If the graph can't be read, the city stays as it was.
+ */
+async function refreshDelivery() {
+  if (!city?.buildings.length || tl.on || seeding || deliveryBusy || document.hidden) return
+  deliveryBusy = true
+  try {
+    const floors = city.buildings.flatMap((b) => b.floors.map((f) => ({ key: f.key, id: f.id })))
+    const res = await jira.delivery(floors, cloudId)
+    if (!res.ok) console.warn('Teamwork Graph: delivery status incomplete', res.notes)
+    if (!res.byKey.size) return
+    const first = !delivery
+    delivery = res.byKey
+    const next = cityFrom(lastIssues)
+    const diff = diffCities(city, next)
+    city = next
+    scene.setCity(city, { live: true, diff: first ? null : diff })
+    renderStats()
+    renderPanel()
+    if (!first) announce(diff)
+  } catch (err) {
+    console.warn('Teamwork Graph: delivery status unavailable', err)
+  } finally {
+    deliveryBusy = false
   }
 }
 
@@ -664,9 +726,11 @@ async function init() {
     const params = new URLSearchParams(location.search)
     jira = createMockClient({ empty: params.has('empty'), demo: params.has('demo'), burst: params.has('burst') })
     projectKey = 'PAY'
+    cloudId = 'sample-cloud'
     $('project-name').textContent = 'Payments App (sample data)'
   } else {
     const context = await view.getContext()
+    cloudId = context.cloudId
     const project = context.extension?.project || {}
     projectKey = project.key
     $('project-name').textContent = project.key || 'Unknown project'

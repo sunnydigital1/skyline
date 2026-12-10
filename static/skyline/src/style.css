@@ -30,8 +30,8 @@ button { font: inherit; }
 .brand-name { font-weight: 650; font-size: 15px; }
 .brand-sub { color: var(--text-3); font-size: 12px; }
 
-.stats { display: flex; gap: 8px; flex-wrap: wrap; }
-.stat { display: inline-flex; align-items: baseline; gap: 6px; padding: 4px 10px; border-radius: 6px; background: var(--bg-2); color: var(--text-2); font-size: 12px; }
+.stats { display: flex; gap: 6px; flex-wrap: wrap; min-width: 0; }
+.stat { display: inline-flex; align-items: baseline; gap: 5px; padding: 4px 8px; white-space: nowrap; border-radius: 6px; background: var(--bg-2); color: var(--text-2); font-size: 12px; }
 .stat b { color: var(--text); font-size: 14px; }
 .stat.blocked { background: var(--blocked-bg); color: var(--blocked); }
 .stat.blocked b { color: var(--blocked); }
@@ -199,3 +199,18 @@ button { font: inherit; }
 .btn-planner[hidden] { display: none; }
 .ask-btn { margin-top: 10px; width: 100%; padding: 7px 10px; border-radius: 6px; border: 1px solid #d9c8f5; background: #fff; color: #5e2fb8; font: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer; }
 .ask-btn:hover { background: #f3eefe; }
+
+/* Code status from the Teamwork Graph */
+.pill-code-open { background: #e3efff; color: #0c55c9; }
+.pill-code-merged { background: #f0e8ff; color: #5e2fb8; }
+.pill-code-live { background: #dcfff0; color: #0e6b43; }
+.pill-code-warn { background: #fff1dc; color: #8a4b00; }
+.stat.notlive { background: #fff1dc; color: #8a4b00; }
+.stat.notlive b { color: #8a4b00; }
+.stat.live { background: #dcfff0; color: #0e6b43; }
+.stat.live b { color: #0e6b43; }
+.toast-live .tdot { background: #2fc47e; }
+.toast-merged .tdot { background: #9b6cf0; }
+.toast-pr .tdot { background: #3b7ddd; }
+.k-lamp { width: 9px; height: 9px; margin: 2.5px; border-radius: 2px; background: #4ea1ff; box-shadow: 9px 0 0 #b48cff, 18px 0 0 #5cf0a4; margin-right: 22px; }
+.btn-icon { padding: 5px 10px; font-size: 16px; line-height: 1; }

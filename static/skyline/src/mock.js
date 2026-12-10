@@ -3,6 +3,7 @@
  * It turns the sample city into issues shaped like Jira's REST responses.
  */
 import { SAMPLE_EPICS, SAMPLE_LOOSE } from './sample.js'
+import { readDelivery } from './devinfo.js'
 
 const CAT = {
   todo: { key: 'new', name: 'To Do' },
@@ -148,9 +149,16 @@ export function createMockClient({ empty = false, demo = false, burst = false } 
     if (issue) (changes.get(key) || changes.set(key, []).get(key)).push({ at: Date.now(), fromId: STATUS_ID[from], toId: STATUS_ID[(state === 'review' ? CAT.progress : CAT[state]).key] })
   }
 
+  // Issues the preview has "deployed" (skylineMock.ship), to show code going live.
+  const shipped = new Set()
+  function ship(key) {
+    shipped.add(key)
+    version++
+  }
+
   if (demo) setInterval(stepTowardCompletion, 5000)
   // Handy from the browser console or a test: skylineMock.move('PAY-3', 'done')
-  window.skylineMock = { move: (k, st) => move(k, st), stepTowardCompletion, get issues() { return issues } }
+  window.skylineMock = { move: (k, st) => move(k, st), ship, stepTowardCompletion, get issues() { return issues } }
 
   return {
     async project() {
@@ -167,6 +175,37 @@ export function createMockClient({ empty = false, demo = false, burst = false } 
     async statusChangelogs() {
       await new Promise((r) => setTimeout(r, 200))
       return changes
+    },
+    /**
+     * Made-up pull requests and deployments for the preview (the real app reads them from the
+     * Teamwork Graph). Covers every case: open PRs, merged but not live, live, work marked Done
+     * that isn't live, and live code whose issue is still open.
+     */
+    async delivery(floors) {
+      const byKey = new Map()
+      for (const f of floors) {
+        const issue = issues.find((i) => i.key === f.key)
+        if (!issue) continue
+        const n = Number(f.key.split('-')[1])
+        const cat = issue.fields.status.statusCategory.key
+        const review = /review/i.test(issue.fields.status.name)
+        const pr = (status) => ({ id: `pr-${n}`, displayId: `#${n}`, title: `${f.key} ${issue.fields.summary}`, status, url: `https://github.com/sample/payments/pull/${n}`, lastUpdatedAt: new Date().toISOString() })
+        const deploy = { id: `dep-${n}`, displayName: 'Deploy to production', state: 'SUCCESSFUL', environment: { displayName: 'production', type: 'PRODUCTION' }, url: 'https://github.com/sample/payments/actions', lastUpdatedAt: new Date().toISOString() }
+        let dev = null
+        if (shipped.has(f.key)) dev = { pr: pr('MERGED'), deploy }
+        else if (review) dev = { pr: pr('OPEN') }
+        else if (cat === 'indeterminate' && n % 4 === 1) dev = { pr: pr('MERGED'), deploy } // live, but Jira still says in progress
+        else if (cat === 'indeterminate' && n % 3 === 0) dev = { pr: pr('DRAFT') }
+        else if (cat === 'done' && n % 5 === 1) dev = { pr: pr('MERGED') } // Done, but not deployed
+        else if (cat === 'done' && n % 7 === 2) dev = { pr: pr('OPEN') } // Done, but the PR is still open
+        else if (cat === 'done' && n % 2 === 0) dev = { pr: pr('MERGED'), deploy }
+        if (!dev) continue
+        byKey.set(f.key, readDelivery({ keys: [f.key] }, {
+          p0: { edges: [{ node: { __typename: 'ExternalPullRequest', ...dev.pr } }] },
+          d0: { edges: dev.deploy ? [{ node: { __typename: 'ExternalDeployment', ...dev.deploy } }] : [] },
+        }).get(f.key))
+      }
+      return { byKey, ok: true, notes: [] }
     },
     async fingerprint() {
       return String(version)

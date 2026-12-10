@@ -9,7 +9,8 @@
  * Run with: npm run test:grounding
  */
 const actions = await import('../src/planner/actions.js')
-const { issues } = await import('@forge/api')
+const { issues, graph } = await import('@forge/api')
+const ctx = { installContext: 'ari:cloud:jira::site/11111111-2222-3333-4444-555555555555' }
 
 let passed = 0
 const failures = []
@@ -148,6 +149,72 @@ for (const x of bl.blocked) {
     const link = rawIssue.fields.issuelinks.find((l) => l.inwardIssue?.key === w)
     check(`blockers: ${x.key} really is blocked by ${w} in Jira`, link && /block/i.test(link.type?.inward || link.type?.name || ''))
   }
+}
+
+/* ---------- Delivery status (Teamwork Graph) ---------- */
+{
+  // Independent facts: ask the fake graph directly, one issue at a time, and judge them here.
+  globalThis.window = globalThis.window || {}
+  const { createMockClient } = await import('../static/skyline/src/mock.js')
+  const { byKey: rawDev } = await createMockClient().delivery(work.map((i) => ({ key: i.key, id: i.id })))
+  const prs = (k) => rawDev.get(k)?.pullRequests || []
+  const deps = (k) => rawDev.get(k)?.deployments || []
+  const liveRaw = (k) => deps(k).some((d) => d.state === 'SUCCESSFUL' && d.environmentType === 'PRODUCTION')
+  const openRaw = (k) => !liveRaw(k) && prs(k).some((p) => p.status === 'OPEN' || p.status === 'DRAFT')
+  const mergedRaw = (k) => !liveRaw(k) && !openRaw(k) && prs(k).some((p) => p.status === 'MERGED')
+  const doneRaw = (k) => cat(issues.find((i) => i.key === k)) === 'done'
+  const knownUrls = new Set([...rawDev.values()].flatMap((d) => [...d.pullRequests, ...d.deployments].map((x) => x.url)))
+
+  const d = await actions.deliveryStatus({ projectKey: 'PAY' }, ctx)
+  checkGrounding('delivery', d)
+  check('delivery: available with a working graph', d.available === true)
+  check('delivery: counts match the lists', ['doneButNotLive', 'liveButNotDone', 'openPullRequests', 'mergedNotLive', 'live'].every((g) => d[g].length === d.counts[g]))
+  check('delivery: live matches a raw recount', d.counts.live === work.filter((i) => liveRaw(i.key)).length)
+  check('delivery: open PRs match a raw recount', d.counts.openPullRequests === work.filter((i) => openRaw(i.key)).length)
+  check('delivery: merged-not-live matches a raw recount', d.counts.mergedNotLive === work.filter((i) => mergedRaw(i.key)).length)
+  check('delivery: done-not-live matches a raw recount', d.counts.doneButNotLive === work.filter((i) => doneRaw(i.key) && (openRaw(i.key) || mergedRaw(i.key))).length)
+  check('delivery: live-not-done matches a raw recount', d.counts.liveButNotDone === work.filter((i) => !doneRaw(i.key) && liveRaw(i.key)).length)
+  check('delivery: every issue is counted once', d.counts.live + d.counts.openPullRequests + d.counts.mergedNotLive + d.counts.noCodeLinked === raw.issues)
+  for (const x of d.live) check(`delivery: ${x.key} really has a successful production deployment`, liveRaw(x.key))
+  for (const x of d.openPullRequests) check(`delivery: ${x.key} really has an open pull request`, openRaw(x.key))
+  for (const x of d.mergedNotLive) check(`delivery: ${x.key} really is merged and not deployed`, mergedRaw(x.key))
+  for (const x of d.doneButNotLive) check(`delivery: ${x.key} really is Done in Jira and not live`, doneRaw(x.key) && !liveRaw(x.key))
+  for (const x of d.liveButNotDone) check(`delivery: ${x.key} really is live and not Done`, liveRaw(x.key) && !doneRaw(x.key))
+  walk(d, (v, path) => {
+    if (/(pullRequest|deployment)\.link$/.test(path)) check(`delivery: ${path} is a link the graph returned`, knownUrls.has(v))
+    if (/pullRequest\.number$/.test(path)) {
+      const key = d[path.split('[')[0]][Number(/\[(\d+)\]/.exec(path)[1])].key
+      check(`delivery: ${key} PR number is the graph's`, prs(key).some((p) => p.number === v))
+    }
+  })
+
+  const o2 = await actions.cityOverview({ projectKey: 'PAY' }, ctx)
+  checkGrounding('overview with delivery', o2)
+  check('delivery: overview counts agree with get-delivery-status', ['openPullRequests', 'mergedNotLive', 'live', 'doneButNotLive', 'liveButNotDone'].every((k) => o2.delivery.counts[k] === d.counts[k]))
+  for (const b of o.buildings) {
+    const r = await actions.buildingReport({ projectKey: 'PAY', building: b.epic || 'Unplanned' }, ctx)
+    checkGrounding(`building ${b.name} with delivery`, r)
+    for (const g of ['needsAttention', 'inReview', 'inProgress', 'toDo', 'done']) {
+      for (const x of r[g]) {
+        if (x.code === 'Live in production') check(`delivery: ${x.key} labelled live really is`, liveRaw(x.key))
+        if (/open$/.test(x.code || '')) check(`delivery: ${x.key} labelled PR open really is`, openRaw(x.key))
+        if (!x.code) check(`delivery: ${x.key} with no label has nothing open or live`, !liveRaw(x.key) && !openRaw(x.key) && !mergedRaw(x.key))
+      }
+    }
+  }
+
+  // When the graph can't be read, nothing about delivery is stated.
+  for (const mode of ['errors', 'empty', 'throw']) {
+    graph.mode = mode
+    const u = await actions.deliveryStatus({ projectKey: 'PAY' }, ctx)
+    check(`delivery (${mode}): says it is unavailable`, u.available === false && /unknown/.test(u.summary))
+    check(`delivery (${mode}): states no counts or lists`, !u.counts && !u.live && !u.openPullRequests)
+    const ov = await actions.cityOverview({ projectKey: 'PAY' }, ctx)
+    check(`delivery (${mode}): overview still answers`, ov.totals?.issues === raw.issues && ov.delivery.available === false && !ov.delivery.counts)
+    check(`delivery (${mode}): no issue gets a code label`, ov.needsAttention.every((x) => !x.code))
+  }
+  graph.mode = 'ok'
+  check('delivery: operation name follows the company_operation rule', graph.calls.every((c) => /^[a-z]{3,}_[A-Za-z]{4,}$/.test(c.operationName)))
 }
 
 console.log(`\n${passed} grounding checks passed, ${failures.length} failed.`)

@@ -217,7 +217,10 @@ function spiralSlots(count) {
 }
 
 const FIREWORK_COLORS = [0xffd166, 0x5eead4, 0xff7aa2, 0x9cc4ff, 0xffffff, 0xff9f43]
-const FLASH_COLORS = { done: 0xffd27a, started: 0x7fb2ff, review: 0x5ee7ff, blocked: 0xff5a4a, risk: 0xffb03a }
+/** Code status lights: pull request open, merged but not live, live in production. */
+const CODE_COLORS = { open: 0x4ea1ff, merged: 0xb48cff, live: 0x5cf0a4 }
+
+const FLASH_COLORS = { done: 0xffd27a, started: 0x7fb2ff, review: 0x5ee7ff, blocked: 0xff5a4a, risk: 0xffb03a, pr: 0x4ea1ff, merged: 0xb48cff, live: 0x5cf0a4 }
 
 /** A small flag on the roof mast of a finished building. Returns the pivot that waves. */
 function makeFlag() {
@@ -317,6 +320,7 @@ export function createCityScene(container, { onSelect } = {}) {
   scene.add(city)
   let pickables = []
   let beacons = []
+  let lamps = [] // code-status lights that blink (Done in Jira, but the code isn't live)
   let cranes = []
   let cars = []
   let growing = []
@@ -360,7 +364,9 @@ export function createCityScene(container, { onSelect } = {}) {
   const edgeGeo = new THREE.EdgesGeometry(floorGeo)
   // The glowing "under inspection" band on floors waiting for review.
   const bandGeo = new THREE.BoxGeometry(FOOT + 0.09, 0.07, FOOT + 0.09)
-  floorGeo.userData.shared = edgeGeo.userData.shared = bandGeo.userData.shared = true
+  // The small code-status light on a floor's front corner (from the Teamwork Graph).
+  const lampGeo = new THREE.BoxGeometry(0.17, 0.17, 0.17)
+  floorGeo.userData.shared = edgeGeo.userData.shared = bandGeo.userData.shared = lampGeo.userData.shared = true
 
   function disposeTree(root) {
     root.traverse((o) => {
@@ -377,6 +383,7 @@ export function createCityScene(container, { onSelect } = {}) {
     scene.add(city)
     pickables = []
     beacons = []
+    lamps = []
     cranes = []
     cars = []
     growing = []
@@ -395,6 +402,7 @@ export function createCityScene(container, { onSelect } = {}) {
     buildingGroups.delete(id)
     pickables = pickables.filter((m) => m.userData.id !== id)
     beacons = beacons.filter((b) => b.userData.owner !== id)
+    lamps = lamps.filter((l) => l.owner !== id)
     cranes = cranes.filter((c) => c.owner !== id)
     flags = flags.filter((f) => f.owner !== id)
     windowMaterials = windowMaterials.filter((w) => w.owner !== id)
@@ -404,7 +412,7 @@ export function createCityScene(container, { onSelect } = {}) {
 
   /** Everything that affects how a building looks; if it's unchanged, the building is left alone. */
   function signature(b) {
-    return `${b.name}|${b.health}|${b.floors.map((f) => `${f.key}:${f.state}:${f.review ? 'r' : ''}:${f.level}`).join(',')}`
+    return `${b.name}|${b.health}|${b.floors.map((f) => `${f.key}:${f.state}:${f.review ? 'r' : ''}:${f.level}:${f.code || ''}`).join(',')}`
   }
 
   /**
@@ -456,6 +464,15 @@ export function createCityScene(container, { onSelect } = {}) {
       pickables.push(mesh)
       if (floor.state === 'todo' && floor.level === 'ok') {
         mesh.add(new THREE.LineSegments(edgeGeo, new THREE.LineBasicMaterial({ color: 0xe6edf7, transparent: true, opacity: 0.6 })))
+      }
+      if (floor.code && floor.code !== 'none') {
+        const color = CODE_COLORS[floor.code]
+        const lampMat = new THREE.MeshStandardMaterial({ color, emissive: color, roughness: 0.3 })
+        windowMaterials.push({ mat: lampMat, base: 1.5, minimum: 0.9 })
+        const lamp = new THREE.Mesh(lampGeo, lampMat)
+        lamp.position.set(FOOT / 2 + 0.03, 0, FOOT / 2 + 0.03)
+        mesh.add(lamp)
+        if (floor.doneNotLive) lamps.push({ mat: lampMat, owner: b.id })
       }
       if (floor.review) {
         const bandMat = new THREE.MeshStandardMaterial({ color: 0x7ff0ff, emissive: 0x3fe0ff, roughness: 0.3 })
@@ -869,6 +886,9 @@ export function createCityScene(container, { onSelect } = {}) {
       b.material.emissiveIntensity = 0.8 + pulse * 1.4
       b.scale.setScalar(0.85 + pulse * 0.3)
     }
+    // Blink: on for most of a second, then a short dip, so it reads as "attention" without strobing.
+    const blink = Math.sin((now - start) / 180) > -0.35 ? 2.2 : 0.25
+    for (const l of lamps) l.mat.emissiveIntensity = blink
     skyDecor.update(camera, dt, now)
     if (fireworks.length) updateFireworks(now, dt)
     if (flashes.length || ripples.length) updateFlashes(now)

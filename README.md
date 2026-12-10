@@ -17,14 +17,17 @@ Built with [Forge](https://developer.atlassian.com/platform/forge/) for Atlassia
 | Amber floor and beacon | At risk: overdue, in progress 5+ days, or an open high-priority bug |
 | Red floor and beacon | Blocked by an unfinished issue |
 | Gold crown and flag | Topped out: every issue in the epic is done |
+| Corner light: blue / violet / green | Its code: pull request open / merged, not live yet / live in production |
+| Blinking corner light | Done in Jira, but the code isn't in production |
 
 ## Features
 
 - **Live city.** Checks Jira every few seconds while the page is open. Changed floors flash, new ones rise, and a finished epic gets fireworks. Changes from teammates show up too.
 - **Timelapse.** Replays the project from its first issue using the status history, one change at a time, with the sky following the time each change really happened.
 - **Real skies.** The sky follows the viewer's own clock (sunrise, day, golden hour, night with stars) with drifting clouds, so New York and California see different skies at the same moment.
+- **Delivery status (Teamwork Graph).** Skyline reads the pull requests and deployments linked to each issue from Atlassian's Teamwork Graph (GitHub, Bitbucket or GitLab connected to Jira). Floors get a corner light for their code, the header counts what's live and what's "done, not live", and a toast announces when an issue reaches production. It catches the two gaps a board can't show: work marked Done that hasn't shipped, and code in production whose issue was never closed.
 - **Building summaries.** Click a building to fly to it and get a plain-language rundown: what's blocked, what's overdue, what's waiting on review and what's next.
-- **City Planner (Rovo agent).** Ask "which building is in the most trouble?", "what's blocking us?", "what changed this week?" or "write a standup update". Every answer comes from the same city model, and the agent is only allowed to state facts its actions return (no estimates or forecasts), so it can't invent numbers. It can also post a comment on an issue when you ask (Rovo asks you to confirm first). Open it from the **Ask the City Planner** buttons in Skyline or from Rovo Chat.
+- **City Planner (Rovo agent).** Ask "which building is in the most trouble?", "what's blocking us?", "what changed this week?", "what's done but not live yet?" or "write a standup update". Every answer comes from the same city model, and the agent is only allowed to state facts its actions return (no estimates or forecasts), so it can't invent numbers. It can also post a comment on an issue when you ask (Rovo asks you to confirm first). Open it from the **Ask the City Planner** buttons in Skyline or from Rovo Chat.
 - **MCP tools.** The City Planner's read actions are also exposed through `rovo:mcp`, for custom agents in Rovo Studio and, once an admin enables it, outside AI apps such as Claude.
 - **Sample city.** An empty project offers to build a sample city (8 epics, 42 issues) so you can try it straight away.
 
@@ -32,15 +35,16 @@ Built with [Forge](https://developer.atlassian.com/platform/forge/) for Atlassia
 
 - `manifest.yml` declares one Jira project page (`jira:projectPage`) with a Custom UI resource and a resolver function.
 - `static/skyline` is the UI: plain JavaScript, [three.js](https://threejs.org/) for the 3D scene, built with Vite.
-  - `src/jira.js` reads Jira through `requestJira` from `@forge/bridge` (enhanced JQL search, bulk changelogs, statuses).
+  - `src/jira.js` reads Jira through `requestJira` from `@forge/bridge` (enhanced JQL search, bulk changelogs, statuses) and the Teamwork Graph through `requestTeamworkGraph`.
+  - `src/devinfo.js` builds the Teamwork Graph queries (curated `jiraWorkItemLinkedExternalPullRequests` and `jiraWorkItemLinkedExternalDeployments`) and turns the answers into a code status per issue. The UI and the City Planner share it.
   - `src/model.js` turns issues into buildings and floors, works out risks, and diffs two cities for live updates.
   - `src/scene.js` draws the city; `src/sky.js` and `src/skyfx.js` handle time of day, clouds, stars, sun and moon.
   - `src/timelapse.js` rebuilds the project at any point in its history.
   - `src/seed.js` creates the sample city; `src/mock.js` and `dev/bridge-stub.js` power the local preview.
-- `src/index.js` exports the backend functions; `src/planner/` holds the City Planner's actions (`actions.js`) and its Jira access (`jira.js`), which reuse `static/skyline/src/model.js`.
-- `agent/city-planner.md` is the agent's prompt. `manifest.yml` declares the agent (`rovo:agent`), its five actions (`action`) and the MCP server (`rovo:mcp`).
+- `src/index.js` exports the backend functions; `src/planner/` holds the City Planner's actions (`actions.js`), its Jira access (`jira.js`) and its Teamwork Graph access (`graph.js`), which reuse `static/skyline/src/model.js`.
+- `agent/city-planner.md` is the agent's prompt. `manifest.yml` declares the agent (`rovo:agent`), its six actions (`action`) and the MCP server (`rovo:mcp`).
 
-Scopes: `read:jira-work` to read the project, and `write:jira-work`, used only to build the sample city or post a comment you asked the City Planner to write. Everything runs as the signed-in person, so nobody sees issues they couldn't already see.
+Scopes: `read:jira-work` to read the project; `write:jira-work`, used only to build the sample city or post a comment you asked the City Planner to write; `read:jira-user` to give sample issues owners; and three read-only Teamwork Graph scopes (`read:graph:issue:jira`, `read:graph:pull-request:external`, `read:graph:deployment:external`) for delivery status. The Teamwork Graph is in Preview, so an org admin has to approve these scopes when installing. If the graph can't be read, the city and the City Planner say delivery status is unknown instead of guessing. Everything runs as the signed-in person, so nobody sees issues they couldn't already see.
 
 ## Run it yourself
 

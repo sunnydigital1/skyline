@@ -64,5 +64,34 @@ async function requestJira(path, options = {}) {
   return json({ errorMessages: [`Not faked: ${path}`] }, 500)
 }
 
-export const asUser = () => ({ requestJira })
+/**
+ * Teamwork Graph stand-in: answers Skyline's delivery queries from the mock client's sample pull
+ * requests and deployments. graph.mode switches it to the ways the real API fails:
+ *   'errors' - HTTP 200 with an errors array (e.g. "User is not permitted to query this organization")
+ *   'empty'  - HTTP 200, data with every field empty and an error (rate limited)
+ *   'throw'  - the call itself fails
+ */
+export const graph = { mode: 'ok', calls: [] }
+const keyOfId = new Map(issues.map((i) => [String(i.id), i.key]))
+
+async function requestTeamworkGraph(query, variables = {}, operationName) {
+  graph.calls.push({ operationName, count: Object.keys(variables).length })
+  if (graph.mode === 'throw') throw new Error('socket hang up')
+  if (graph.mode === 'errors') return json({ data: null, errors: [{ message: 'User is not permitted to query this organization' }] })
+  const data = {}
+  const floors = Object.entries(variables).map(([name, ari]) => ({ i: name.slice(1), key: keyOfId.get(String(ari).split('/').pop()) }))
+  const { byKey } = await client.delivery(floors.filter((f) => f.key))
+  for (const { i, key } of floors) {
+    const dev = graph.mode === 'empty' ? null : byKey.get(key)
+    data[`p${i}`] = { edges: (dev?.pullRequests || []).map((p) => ({ node: { __typename: 'ExternalPullRequest', id: p.id, displayId: p.number, title: p.title, status: p.status, url: p.url, lastUpdatedAt: p.updated } })) }
+    data[`d${i}`] = {
+      edges: (dev?.deployments || []).map((d) => ({
+        node: { __typename: 'ExternalDeployment', id: d.id, displayName: d.name, state: d.state, url: d.url, lastUpdatedAt: d.updated, environment: { displayName: d.environment, type: d.environmentType } },
+      })),
+    }
+  }
+  return json(graph.mode === 'empty' ? { data, errors: [{ message: 'RATE_LIMIT_EXCEEDED' }] } : { data })
+}
+
+export const asUser = () => ({ requestJira, requestTeamworkGraph })
 export default { asUser }

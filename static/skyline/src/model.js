@@ -128,6 +128,7 @@ export function buildCity(issues, now = Date.now()) {
     const risks = risksOf(issue, now)
     const floor = {
       key: issue.key,
+      id: issue.id,
       summary: f.summary,
       state: stateOf(issue),
       review: inReview(issue),
@@ -184,7 +185,7 @@ export function diffCities(prev, next) {
   const wasComplete = new Set()
   for (const b of prev?.buildings || []) {
     if (b.total && b.done === b.total) wasComplete.add(b.id)
-    for (const f of b.floors) before.set(f.key, { state: f.state, review: f.review, level: f.level, buildingId: b.id })
+    for (const f of b.floors) before.set(f.key, { state: f.state, review: f.review, level: f.level, code: f.code, buildingId: b.id })
   }
   const changes = []
   const completed = []
@@ -199,6 +200,10 @@ export function diffCities(prev, next) {
       else if (old.review !== f.review) changes.push({ ...base, kind: f.review ? 'review' : 'started' })
       else if (old.level !== f.level) changes.push({ ...base, kind: f.level === 'blocked' ? 'blocked' : f.level === 'risk' ? 'risk' : 'cleared' })
       else if (old.buildingId !== b.id) changes.push({ ...base, kind: 'moved' })
+      // Code moved on (from the Teamwork Graph), only when both cities have delivery status.
+      else if (prev?.delivery && next.delivery && old.code !== f.code && f.code !== 'none') {
+        changes.push({ ...base, kind: f.code === 'live' ? 'live' : f.code === 'merged' ? 'merged' : 'pr' })
+      }
     }
     if (prev && b.total && b.done === b.total && !wasComplete.has(b.id)) completed.push({ id: b.id, name: b.name })
   }
@@ -217,7 +222,7 @@ export function summarizeBuilding(b) {
   const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`
   if (b.total && b.done === b.total) {
     lines.push({ tone: 'done', text: `Topped out. All ${plural(b.total, 'issue is', 'issues are')} done.` })
-    return lines
+    return lines.concat(deliveryLines(b))
   }
   const pct = Math.round((b.done / b.total) * 100)
   const started = b.floors.filter((f) => f.state === 'progress').length
@@ -233,8 +238,31 @@ export function summarizeBuilding(b) {
   }
   const review = b.floors.filter((f) => f.review)
   if (review.length) lines.push({ tone: 'review', text: `${plural(review.length, 'issue is', 'issues are')} waiting on review: ${keys(review)}.` })
+  lines.push(...deliveryLines(b))
   const next = b.floors.find((f) => f.state === 'todo' && f.level === 'ok') || b.floors.find((f) => f.state === 'todo')
   if (next) lines.push({ tone: 'todo', text: `Next up: ${next.key} ${next.summary}.` })
   if (lines.length === 1 && b.health === 'ok') lines.push({ tone: 'done', text: 'Nothing is blocked or at risk.' })
+  return lines
+}
+
+/**
+ * What the linked code says (only when delivery status from the Teamwork Graph is attached; see
+ * devinfo.js): work marked Done that isn't live yet, live code whose issue is still open, and open
+ * pull requests.
+ */
+function deliveryLines(b) {
+  if (!b.code) return []
+  const lines = []
+  const label = { open: 'its pull request is still open', merged: "it's merged but not deployed to production" }
+  for (const f of b.floors.filter((x) => x.doneNotLive)) {
+    lines.push({ tone: 'risk', text: `${f.key} is Done in Jira, but ${label[f.code]}.` })
+  }
+  for (const f of b.floors.filter((x) => x.liveNotDone)) {
+    lines.push({ tone: 'info', text: `${f.key} is live in production but still ${f.review ? 'in review' : f.state === 'todo' ? 'To do' : 'in progress'} in Jira.` })
+  }
+  const open = b.floors.filter((x) => x.code === 'open' && !x.doneNotLive)
+  if (open.length) {
+    lines.push({ tone: 'review', text: `${open.length} ${open.length === 1 ? 'issue has an' : 'issues have'} open pull request${open.length === 1 ? '' : 's'}: ${open.map((f) => f.key).join(', ')}.` })
+  }
   return lines
 }

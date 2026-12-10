@@ -12,7 +12,9 @@
  * test/grounding.mjs checks that every number and issue key in these results traces back to Jira.
  */
 import { buildCity, summarizeBuilding } from '../../static/skyline/src/model.js'
+import { attachDelivery, codeText } from '../../static/skyline/src/devinfo.js'
 import * as jira from './jira.js'
+import * as graph from './graph.js'
 
 const ISSUE_KEY = /^[A-Z][A-Z0-9_]+-\d+$/
 const PROJECT_KEY = /^[A-Z][A-Z0-9_]+$/
@@ -55,6 +57,18 @@ async function loadCity(projectKey) {
   return { city: buildCity(issues), issues, base }
 }
 
+/**
+ * Adds pull request and deployment status from the Teamwork Graph to a city. Never fails the
+ * action it's part of: if the graph can't be read, the result says so and the rest still works.
+ */
+async function addDelivery(city, payload, context) {
+  const floors = city.buildings.flatMap((b) => b.floors)
+  const { byKey, ok, notes } = await graph.delivery(graph.cloudIdOf(payload, context), floors)
+  if (!ok) return { available: false, notes }
+  attachDelivery(city, byKey)
+  return { available: true, notes }
+}
+
 const link = (base, key) => (key ? `${base}/browse/${key}` : null)
 const pct = (done, total) => (total ? Math.round((done / total) * 100) : 0)
 
@@ -72,6 +86,9 @@ function floorOut(f, base, building) {
     ...(f.due ? { due: f.due } : {}),
     ...(f.risks.length ? { problems: f.risks.map((r) => r.label) } : {}),
     ...(building ? { building } : {}),
+    ...(f.code && f.code !== 'none' ? { code: codeText(f) } : {}),
+    ...(f.doneNotLive ? { doneButNotLive: true } : {}),
+    ...(f.liveNotDone ? { liveButNotDone: true } : {}),
     link: link(base, f.key),
   }
 }
@@ -121,13 +138,14 @@ function peopleOf(city) {
 /* ---------- Actions ---------- */
 
 /** get-city-overview: how the whole project is doing, worst buildings first. */
-export async function cityOverview(payload) {
+export async function cityOverview(payload, context) {
   try {
     const { project, needsInput } = await resolveProject(payload)
     if (needsInput) return needsInput
     const { city, base } = await loadCity(project.key)
     const t = city.totals
     if (!t.issues) return stamped({ project, summary: `${project.name} has no issues yet, so there is no city to report on.` })
+    const dev = await addDelivery(city, payload, context)
     const buildings = [...city.buildings].sort((a, b) => trouble(b) - trouble(a))
     const attention = buildings
       .flatMap((b) => b.floors.filter((f) => f.level !== 'ok').map((f) => ({ f, b })))
@@ -158,6 +176,7 @@ export async function cityOverview(payload) {
       needsAttention: attention,
       needsAttentionTotal: t.blocked + t.atRisk,
       people: peopleOf(city),
+      delivery: deliveryBrief(city, dev),
     })
   } catch (err) {
     return failure(err)
@@ -165,11 +184,12 @@ export async function cityOverview(payload) {
 }
 
 /** get-building-report: everything about one epic, with a plain-language summary. */
-export async function buildingReport(payload) {
+export async function buildingReport(payload, context) {
   try {
     const { project, needsInput } = await resolveProject(payload)
     if (needsInput) return needsInput
     const { city, base } = await loadCity(project.key)
+    const dev = await addDelivery(city, payload, context)
     const b = findBuilding(city, payload.building)
     if (!b) {
       return stamped({
@@ -206,6 +226,7 @@ export async function buildingReport(payload) {
       counts: Object.fromEntries(Object.entries(groups).map(([k, v]) => [k, v.length])),
       ...groups,
       people: peopleOf({ buildings: [b] }),
+      delivery: deliveryBrief({ ...city, buildings: [b], totals: { ...city.totals, code: b.code } }, dev),
     })
   } catch (err) {
     return failure(err)
@@ -329,6 +350,90 @@ export async function findBlockers(payload) {
       bottlenecks: ranked,
       blocked,
       counts: { blocked: blocked.length, bottlenecks: ranked.length },
+    })
+  } catch (err) {
+    return failure(err)
+  }
+}
+
+/** A short delivery block for the overview and building report. */
+function deliveryBrief(city, dev) {
+  if (!dev.available) return { available: false, summary: unavailableText(dev.notes) }
+  const c = city.totals.code
+  return {
+    available: true,
+    summary: deliverySentence(c),
+    counts: { openPullRequests: c.open, mergedNotLive: c.merged, live: c.live, doneButNotLive: c.doneNotLive, liveButNotDone: c.liveNotDone },
+  }
+}
+
+const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`
+
+function deliverySentence(c) {
+  if (!c.open && !c.merged && !c.live) return 'No pull requests or deployments are linked to these issues.'
+  return (
+    `${plural(c.live, 'issue is', 'issues are')} live in production, ${plural(c.merged, 'is', 'are')} merged but not live yet, ` +
+    `and ${plural(c.open, 'has', 'have')} an open pull request. ` +
+    `${plural(c.doneNotLive, 'issue is', 'issues are')} Done in Jira but not live, and ${plural(c.liveNotDone, 'is', 'are')} live but not Done.`
+  )
+}
+
+function unavailableText(notes = []) {
+  const why = notes[0] ? ` (${notes[0]})` : ''
+  return `Skyline couldn't read pull requests and deployments from the Teamwork Graph${why}, so delivery status is unknown. Don't guess it.`
+}
+
+/** get-delivery-status: what has shipped, from pull requests and deployments in the Teamwork Graph. */
+export async function deliveryStatus(payload, context) {
+  try {
+    const { project, needsInput } = await resolveProject(payload)
+    if (needsInput) return needsInput
+    const { city, base } = await loadCity(project.key)
+    if (!city.totals.issues) return stamped({ project, summary: `${project.name} has no issues yet.` })
+    const dev = await addDelivery(city, payload, context)
+    if (!dev.available) {
+      return stamped({ project, source: 'Teamwork Graph and Jira', available: false, summary: unavailableText(dev.notes), notes: dev.notes })
+    }
+    const rows = city.buildings.flatMap((b) => b.floors.map((f) => ({ f, b })))
+    const prOut = (pr) => (pr ? { number: pr.number, title: pr.title, state: pr.status.toLowerCase(), link: pr.url || null } : null)
+    const item = ({ f, b }) => {
+      const d = f.codeDetail || {}
+      return {
+        ...floorOut(f, base, b.name),
+        pullRequest: prOut(d.pullRequest),
+        ...(d.deployment ? { deployment: { environment: d.deployment.environment, state: d.deployment.state.toLowerCase(), link: d.deployment.url || null } } : {}),
+      }
+    }
+    const pick = (fn) => rows.filter(fn).map(item)
+    const c = city.totals.code
+    const lists = {
+      doneButNotLive: pick(({ f }) => f.doneNotLive),
+      liveButNotDone: pick(({ f }) => f.liveNotDone),
+      openPullRequests: pick(({ f }) => f.code === 'open'),
+      mergedNotLive: pick(({ f }) => f.code === 'merged'),
+      live: pick(({ f }) => f.code === 'live'),
+    }
+    return stamped({
+      project,
+      source: 'Teamwork Graph (pull requests and deployments) and Jira',
+      available: true,
+      summary: deliverySentence(c),
+      counts: {
+        openPullRequests: c.open,
+        mergedNotLive: c.merged,
+        live: c.live,
+        doneButNotLive: c.doneNotLive,
+        liveButNotDone: c.liveNotDone,
+        noCodeLinked: rows.filter(({ f }) => f.code === 'none').length,
+      },
+      ...lists,
+      buildings: city.buildings
+        .filter((b) => b.code.open || b.code.merged || b.code.live)
+        .map((b) => ({ name: b.name, epic: b.key, openPullRequests: b.code.open, mergedNotLive: b.code.merged, live: b.code.live, doneButNotLive: b.code.doneNotLive })),
+      notes: [
+        'Live means a successful deployment to a production environment.',
+        'Issues with no linked pull request or deployment are counted in noCodeLinked; that does not mean the work is missing.',
+      ],
     })
   } catch (err) {
     return failure(err)

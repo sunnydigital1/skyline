@@ -11,3 +11,6 @@ export const rovo = {
     console.info('rovo.open', payload)
   },
 }
+
+// Teamwork Graph: the preview uses mock delivery data from mock.js instead.
+export const requestTeamworkGraph = async () => ({ data: null, errors: [{ message: 'Not available in the preview' }] })

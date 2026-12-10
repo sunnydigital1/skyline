@@ -4,7 +4,8 @@
  * All calls go through `requestJira` from @forge/bridge, which runs the request as the signed-in
  * user. That means Skyline only ever sees issues the viewer is already allowed to see.
  */
-import { requestJira } from '@forge/bridge'
+import { requestJira, requestTeamworkGraph } from '@forge/bridge'
+import { deliveryRequests, readDelivery } from './devinfo.js'
 import { ISSUE_FIELDS } from './model.js'
 
 export { ISSUE_FIELDS }
@@ -94,6 +95,33 @@ export const jiraClient = {
     }
     for (const list of out.values()) list.sort((a, b) => a.at - b.at)
     return out
+  },
+
+  /**
+   * Pull requests and deployments linked to each issue, from the Teamwork Graph (runs as the
+   * person viewing). Returns { byKey: Map<key, {pullRequests, deployments}>, ok, notes }.
+   * A call that comes back with errors, or no data at all, is reported in notes rather than
+   * treated as "no code", because the Teamwork Graph returns empty results when it can't read.
+   */
+  async delivery(floors, cloudId) {
+    const byKey = new Map()
+    const notes = []
+    if (!cloudId || !floors.length) return { byKey, ok: false, notes: ['No site id available.'] }
+    let good = 0
+    const requests = deliveryRequests(cloudId, floors)
+    await Promise.all(
+      requests.map(async (r) => {
+        try {
+          const res = await requestTeamworkGraph(r.query, r.variables)
+          if (res?.errors?.length) notes.push(res.errors[0].message || 'Teamwork Graph error')
+          if (res?.data && !res?.errors?.length) good++
+          if (res?.data) for (const [k, v] of readDelivery(r, res.data)) byKey.set(k, v)
+        } catch (err) {
+          notes.push(err.message)
+        }
+      }),
+    )
+    return { byKey, ok: good === requests.length, notes }
   },
 
   /**

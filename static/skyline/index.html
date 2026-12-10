@@ -23,7 +23,7 @@
         </span>
         <button class="btn btn-planner" id="ask-planner" type="button" hidden title="Chat with the City Planner, Skyline's Rovo agent">Ask the City Planner</button>
         <button class="btn btn-accent" id="timelapse" type="button" title="Replay how this project was built">Timelapse</button>
-        <button class="btn" id="refresh" type="button" title="Reload from Jira">Refresh</button>
+        <button class="btn btn-icon" id="refresh" type="button" title="Reload from Jira" aria-label="Reload from Jira">↻</button>
       </header>
       <div class="main">
         <div class="stage" id="stage">
@@ -52,6 +52,7 @@
               <dt><i class="k k-beacon"></i>Roof beacon</dt><dd>Something here needs attention: red is blocked, amber is at risk (overdue, stuck 5+ days, or a high-priority bug).</dd>
               <dt><i class="k k-crown"></i>Gold crown and flag</dt><dd>Topped out: every issue in the epic is done.</dd>
               <dt><i class="k k-lot"></i>Unplanned</dt><dd>Issues that don't belong to an epic yet.</dd>
+              <dt><i class="k k-lamp"></i>Corner light</dt><dd>Linked code, from GitHub, Bitbucket or GitLab: blue is a pull request open, violet is merged but not live, green is live in production. A blinking light means the issue is Done in Jira but its code isn't live yet.</dd>
             </dl>
           </div>
           <div class="sky" id="sky">
