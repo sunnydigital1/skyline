@@ -63,10 +63,13 @@ async function loadCity(projectKey) {
  */
 async function addDelivery(city, payload, context) {
   const floors = city.buildings.flatMap((b) => b.floors)
-  const { byKey, ok, notes } = await graph.delivery(graph.cloudIdOf(payload, context), floors)
+  const { byKey, ok, unknown, notes } = await graph.delivery(graph.cloudIdOf(payload, context), floors)
   if (!ok) return { available: false, notes }
   attachDelivery(city, byKey)
-  return { available: true, notes }
+  // Issues the graph couldn't read get no code status at all (not "no code").
+  const unread = new Set(unknown)
+  for (const f of floors) if (unread.has(f.key)) Object.assign(f, { code: 'unknown', codeDetail: null, doneNotLive: false, liveNotDone: false })
+  return { available: true, unknown: floors.filter((f) => unread.has(f.key)).map((f) => f.key), notes }
 }
 
 const link = (base, key) => (key ? `${base}/browse/${key}` : null)
@@ -86,7 +89,7 @@ function floorOut(f, base, building) {
     ...(f.due ? { due: f.due } : {}),
     ...(f.risks.length ? { problems: f.risks.map((r) => r.label) } : {}),
     ...(building ? { building } : {}),
-    ...(f.code && f.code !== 'none' ? { code: codeText(f) } : {}),
+    ...(f.code === 'unknown' ? { code: "Couldn't read" } : f.code && f.code !== 'none' ? { code: codeText(f) } : {}),
     ...(f.doneNotLive ? { doneButNotLive: true } : {}),
     ...(f.liveNotDone ? { liveButNotDone: true } : {}),
     link: link(base, f.key),
@@ -360,10 +363,12 @@ export async function findBlockers(payload) {
 function deliveryBrief(city, dev) {
   if (!dev.available) return { available: false, summary: unavailableText(dev.notes) }
   const c = city.totals.code
+  const unknown = dev.unknown.filter((k) => city.buildings.some((b) => b.floors.some((f) => f.key === k)))
   return {
     available: true,
-    summary: deliverySentence(c),
-    counts: { openPullRequests: c.open, mergedNotLive: c.merged, live: c.live, doneButNotLive: c.doneNotLive, liveButNotDone: c.liveNotDone },
+    summary: deliverySentence(c) + unknownSentence(unknown),
+    counts: { openPullRequests: c.open, mergedNotLive: c.merged, live: c.live, doneButNotLive: c.doneNotLive, liveButNotDone: c.liveNotDone, couldNotRead: unknown.length },
+    ...(unknown.length ? { couldNotRead: unknown } : {}),
   }
 }
 
@@ -376,6 +381,11 @@ function deliverySentence(c) {
     `and ${plural(c.open, 'has', 'have')} an open pull request. ` +
     `${plural(c.doneNotLive, 'issue is', 'issues are')} Done in Jira but not live, and ${plural(c.liveNotDone, 'is', 'are')} live but not Done.`
   )
+}
+
+function unknownSentence(keys) {
+  if (!keys.length) return ''
+  return ` Skyline couldn't read the code for ${plural(keys.length, 'issue', 'issues')} (${keys.join(', ')}), so ${keys.length === 1 ? 'it is' : 'they are'} left out of these counts.`
 }
 
 function unavailableText(notes = []) {
@@ -417,7 +427,7 @@ export async function deliveryStatus(payload, context) {
       project,
       source: 'Teamwork Graph (pull requests and deployments) and Jira',
       available: true,
-      summary: deliverySentence(c),
+      summary: deliverySentence(c) + unknownSentence(dev.unknown),
       counts: {
         openPullRequests: c.open,
         mergedNotLive: c.merged,
@@ -425,8 +435,10 @@ export async function deliveryStatus(payload, context) {
         doneButNotLive: c.doneNotLive,
         liveButNotDone: c.liveNotDone,
         noCodeLinked: rows.filter(({ f }) => f.code === 'none').length,
+        couldNotRead: dev.unknown.length,
       },
       ...lists,
+      couldNotRead: pick(({ f }) => f.code === 'unknown'),
       buildings: city.buildings
         .filter((b) => b.code.open || b.code.merged || b.code.live)
         .map((b) => ({ name: b.name, epic: b.key, openPullRequests: b.code.open, mergedNotLive: b.code.merged, live: b.code.live, doneButNotLive: b.code.doneNotLive })),

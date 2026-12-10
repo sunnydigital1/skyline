@@ -702,9 +702,11 @@ async function refreshDelivery() {
   try {
     const floors = city.buildings.flatMap((b) => b.floors.map((f) => ({ key: f.key, id: f.id })))
     const res = await jira.delivery(floors, cloudId)
-    if (!res.ok) console.warn('Teamwork Graph: delivery status incomplete', res.notes)
+    if (res.unknown?.length) console.warn(`Teamwork Graph: couldn't read ${res.unknown.length} issue(s)`, res.unknown, res.notes)
     if (!res.byKey.size) return
     const first = !delivery
+    // An issue the graph couldn't read this time keeps what we last knew, so lights don't flicker.
+    for (const k of res.unknown || []) if (delivery?.has(k)) res.byKey.set(k, delivery.get(k))
     delivery = res.byKey
     const next = cityFrom(lastIssues)
     const diff = diffCities(city, next)

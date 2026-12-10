@@ -6,7 +6,7 @@
  * view, so the agent and the 3D city always agree about what is live.
  */
 import api from '@forge/api'
-import { deliveryRequests, readDelivery, OPERATION } from '../../static/skyline/src/devinfo.js'
+import { deliveryRequests, readBatch, OPERATION } from '../../static/skyline/src/devinfo.js'
 
 const TIMEOUT_MS = 8000 // Rovo gives up on an action after about 20 seconds; leave room for Jira.
 const PARALLEL = 3 // requests in flight at once (Teamwork Graph allows about 128 calls per 20s)
@@ -32,26 +32,30 @@ const withTimeout = (promise) =>
 
 /**
  * Pull requests and deployments for the given floors ({ key, id }).
- * Returns { byKey: Map<key, { pullRequests, deployments }>, ok, notes }.
- * ok is true only when every request came back with data and no errors: the Teamwork Graph
- * answers "successfully" with empty results when it can't read, so empty is not proof of "no code".
+ * Returns { byKey: Map<key, { pullRequests, deployments }>, ok, unknown: [keys], notes }.
+ * The Teamwork Graph answers "successfully" with empty results when it can't read, so an issue
+ * counts as read only when its part of the answer came back without errors. unknown lists the
+ * issues that couldn't be read; ok is false only when nothing at all could be read.
  */
 export async function delivery(cloudId, floors) {
   const byKey = new Map()
   const notes = []
-  if (!cloudId) return { byKey, ok: false, notes: ['the site id was not available'] }
-  if (!floors.length) return { byKey, ok: true, notes }
+  const unknown = new Set()
+  if (!cloudId) return { byKey, ok: false, unknown: floors.map((f) => f.key), notes: ['the site id was not available'] }
+  if (!floors.length) return { byKey, ok: true, unknown: [], notes }
   const requests = deliveryRequests(cloudId, floors)
-  let good = 0
+  const pending = new Set(requests)
   const run = async (r) => {
     try {
-      const body = await send(r)
-      if (body.errors?.length) notes.push(body.errors[0].message || 'Teamwork Graph error')
-      if (body.data && !body.errors?.length) good++
-      if (body.data) for (const [k, v] of readDelivery(r, body.data)) byKey.set(k, v)
+      const out = readBatch(r, await send(r))
+      for (const [k, v] of out.byKey) byKey.set(k, v)
+      out.unknown.forEach((k) => unknown.add(k))
+      notes.push(...out.errors)
     } catch (err) {
+      r.keys.forEach((k) => unknown.add(k))
       notes.push(err.message)
     }
+    pending.delete(r)
   }
   try {
     await withTimeout(
@@ -61,6 +65,8 @@ export async function delivery(cloudId, floors) {
     )
   } catch (err) {
     notes.push(err.message)
+    for (const r of pending) r.keys.forEach((k) => unknown.add(k))
   }
-  return { byKey, ok: good === requests.length, notes: [...new Set(notes)] }
+  for (const k of unknown) byKey.delete(k)
+  return { byKey, ok: unknown.size < floors.length, unknown: [...unknown], notes: [...new Set(notes)] }
 }

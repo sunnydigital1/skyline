@@ -5,7 +5,7 @@
  * user. That means Skyline only ever sees issues the viewer is already allowed to see.
  */
 import { requestJira, requestTeamworkGraph } from '@forge/bridge'
-import { deliveryRequests, readDelivery } from './devinfo.js'
+import { deliveryRequests, readBatch } from './devinfo.js'
 import { ISSUE_FIELDS } from './model.js'
 
 export { ISSUE_FIELDS }
@@ -106,23 +106,25 @@ export const jiraClient = {
   async delivery(floors, cloudId) {
     const byKey = new Map()
     const notes = []
-    if (!cloudId || !floors.length) return { byKey, ok: false, notes: ['No site id available.'] }
-    let good = 0
+    const unknown = new Set()
+    if (!cloudId || !floors.length) return { byKey, ok: false, unknown: floors.map((f) => f.key), notes: ['No site id available.'] }
     const requests = deliveryRequests(cloudId, floors)
     await Promise.all(
       requests.map(async (r) => {
         try {
-          const res = await requestTeamworkGraph(r.query, r.variables)
-          if (res?.errors?.length) notes.push(res.errors[0].message || 'Teamwork Graph error')
-          if (res?.data && !res?.errors?.length) good++
-          if (res?.data) for (const [k, v] of readDelivery(r, res.data)) byKey.set(k, v)
+          const out = readBatch(r, await requestTeamworkGraph(r.query, r.variables))
+          for (const [k, v] of out.byKey) byKey.set(k, v)
+          out.unknown.forEach((k) => unknown.add(k))
+          notes.push(...out.errors)
         } catch (err) {
+          r.keys.forEach((k) => unknown.add(k))
           notes.push(err.message)
         }
       }),
     )
-    return { byKey, ok: good === requests.length, notes }
+    return { byKey, ok: unknown.size < floors.length, unknown: [...unknown], notes }
   },
+
 
   /**
    * A cheap "has anything changed?" check for live updates: the most recently updated issue

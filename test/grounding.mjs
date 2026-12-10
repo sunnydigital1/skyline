@@ -174,7 +174,8 @@ for (const x of bl.blocked) {
   check('delivery: merged-not-live matches a raw recount', d.counts.mergedNotLive === work.filter((i) => mergedRaw(i.key)).length)
   check('delivery: done-not-live matches a raw recount', d.counts.doneButNotLive === work.filter((i) => doneRaw(i.key) && (openRaw(i.key) || mergedRaw(i.key))).length)
   check('delivery: live-not-done matches a raw recount', d.counts.liveButNotDone === work.filter((i) => !doneRaw(i.key) && liveRaw(i.key)).length)
-  check('delivery: every issue is counted once', d.counts.live + d.counts.openPullRequests + d.counts.mergedNotLive + d.counts.noCodeLinked === raw.issues)
+  check('delivery: every issue is counted once', d.counts.live + d.counts.openPullRequests + d.counts.mergedNotLive + d.counts.noCodeLinked + d.counts.couldNotRead === raw.issues)
+  check('delivery: nothing unreadable with a healthy graph', d.counts.couldNotRead === 0 && d.couldNotRead.length === 0)
   for (const x of d.live) check(`delivery: ${x.key} really has a successful production deployment`, liveRaw(x.key))
   for (const x of d.openPullRequests) check(`delivery: ${x.key} really has an open pull request`, openRaw(x.key))
   for (const x of d.mergedNotLive) check(`delivery: ${x.key} really is merged and not deployed`, mergedRaw(x.key))
@@ -213,6 +214,22 @@ for (const x of bl.blocked) {
     check(`delivery (${mode}): overview still answers`, ov.totals?.issues === raw.issues && ov.delivery.available === false && !ov.delivery.counts)
     check(`delivery (${mode}): no issue gets a code label`, ov.needsAttention.every((x) => !x.code))
   }
+  graph.mode = 'ok'
+
+  // One issue's record comes back broken: only that issue is unknown, everything else still counts.
+  const victim = d.live[0].key
+  graph.mode = 'partial'
+  graph.partialKey = victim
+  const p = await actions.deliveryStatus({ projectKey: 'PAY' }, ctx)
+  checkGrounding('delivery (partial)', p)
+  check('delivery (partial): still available', p.available === true)
+  check('delivery (partial): the broken issue is listed as unreadable', p.couldNotRead.length === 1 && p.couldNotRead[0].key === victim && p.counts.couldNotRead === 1)
+  check('delivery (partial): ...and appears in no other list', ['doneButNotLive', 'liveButNotDone', 'openPullRequests', 'mergedNotLive', 'live'].every((g) => !p[g].some((x) => x.key === victim)))
+  check('delivery (partial): ...and the summary names it', p.summary.includes(victim))
+  check('delivery (partial): other counts are unchanged', p.counts.live === d.counts.live - 1 && p.counts.openPullRequests === d.counts.openPullRequests && p.counts.mergedNotLive === d.counts.mergedNotLive)
+  check('delivery (partial): every issue is counted once', p.counts.live + p.counts.openPullRequests + p.counts.mergedNotLive + p.counts.noCodeLinked + p.counts.couldNotRead === raw.issues)
+  const po = await actions.cityOverview({ projectKey: 'PAY' }, ctx)
+  check('delivery (partial): overview agrees', po.delivery.available && po.delivery.counts.couldNotRead === 1 && po.delivery.counts.live === p.counts.live)
   graph.mode = 'ok'
   check('delivery: operation name follows the company_operation rule', graph.calls.every((c) => /^[a-z]{3,}_[A-Za-z]{4,}$/.test(c.operationName)))
 }

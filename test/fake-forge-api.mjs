@@ -70,6 +70,8 @@ async function requestJira(path, options = {}) {
  *   'errors' - HTTP 200 with an errors array (e.g. "User is not permitted to query this organization")
  *   'empty'  - HTTP 200, data with every field empty and an error (rate limited)
  *   'throw'  - the call itself fails
+ *   'partial' - one issue's pull request comes back null with a path error (seen on a real site:
+ *               "The field at path '/p9/edges[0]/node' was declared as a non null type...")
  */
 export const graph = { mode: 'ok', calls: [] }
 const keyOfId = new Map(issues.map((i) => [String(i.id), i.key]))
@@ -88,6 +90,13 @@ async function requestTeamworkGraph(query, variables = {}, operationName) {
       edges: (dev?.deployments || []).map((d) => ({
         node: { __typename: 'ExternalDeployment', id: d.id, displayName: d.name, state: d.state, url: d.url, lastUpdatedAt: d.updated, environment: { displayName: d.environment, type: d.environmentType } },
       })),
+    }
+  }
+  if (graph.mode === 'partial') {
+    const hit = floors.find((f) => f.key === graph.partialKey)
+    if (hit) {
+      data[`p${hit.i}`] = null
+      return json({ data, errors: [{ message: `The field at path '/p${hit.i}/edges[0]/node' was declared as a non null type`, path: [`p${hit.i}`, 'edges', 0, 'node'] }] })
     }
   }
   return json(graph.mode === 'empty' ? { data, errors: [{ message: 'RATE_LIMIT_EXCEEDED' }] } : { data })

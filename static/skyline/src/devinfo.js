@@ -69,6 +69,31 @@ export function readDelivery(request, data) {
   return out
 }
 
+/**
+ * Reads one batch's full GraphQL answer, tolerating partial failures.
+ * An error whose path starts at one issue's field (like "p9" or "d3") only makes that issue
+ * unknown; an error with no path, or no data at all, makes the whole batch unknown.
+ * Returns { byKey, unknown: [keys], errors: [messages] }.
+ */
+export function readBatch(request, body) {
+  const errors = body?.errors || []
+  const messages = errors.map((e) => e?.message || 'Teamwork Graph error')
+  const data = body?.data
+  if (!data) return { byKey: new Map(), unknown: [...request.keys], errors: messages.length ? messages : ['No data returned'] }
+  const bad = new Set()
+  let wholeBatch = false
+  for (const e of errors) {
+    const alias = Array.isArray(e?.path) ? String(e.path[0] ?? '') : ''
+    const m = /^[pd](\d+)$/.exec(alias)
+    if (m && request.keys[Number(m[1])]) bad.add(request.keys[Number(m[1])])
+    else wholeBatch = true
+  }
+  if (wholeBatch) return { byKey: new Map(), unknown: [...request.keys], errors: messages }
+  const byKey = readDelivery(request, data)
+  for (const k of bad) byKey.delete(k)
+  return { byKey, unknown: [...bad], errors: messages }
+}
+
 /** True when a deployment counts as "live": a successful production deployment. */
 const isLive = (d) => d.state === 'SUCCESSFUL' && (d.environmentType === 'PRODUCTION' || /prod/i.test(d.environment))
 
