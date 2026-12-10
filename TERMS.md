@@ -4,6 +4,10 @@ Effective December 10, 2026
 
 These terms apply to Skyline, a free Forge app for Jira published by Sunny Digital ("we"). By installing or using Skyline, you agree to them. If you're installing Skyline for an organization, you confirm you're allowed to accept these terms on its behalf.
 
+## Marketplace installs
+
+If you install Skyline from the Atlassian Marketplace, the [Bonterms Standard End User Agreement](https://www.atlassian.com/licensing/marketplace/end-user-agreement-v1) that Atlassian applies to the listing governs your use. These terms add to it, and where the two conflict, the Bonterms agreement controls.
+
 ## Using Skyline
 
 - Skyline is free. You may install and use it on any Atlassian site you administer.
