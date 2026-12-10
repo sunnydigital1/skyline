@@ -79,3 +79,9 @@ npm run test:grounding   # proves the agent's data contains nothing invented
 The grounding check recounts everything straight from the raw Jira issues and confirms that every number, issue key, person and status the agent receives traces back to Jira, and that every count adds up. The agent's prompt (`agent/city-planner.md`) then requires it to state only what those results contain: no counting, estimating or forecasting of its own.
 
 Rovo needs a site with Rovo switched on; a Forge demo site (`forge site provision`, then `forge install --demo-site`) has it.
+
+## Privacy and support
+
+Skyline stores nothing and sends nothing outside Atlassian. See the [privacy policy](PRIVACY.md).
+
+Questions, bugs and ideas: [open an issue](https://github.com/sunnydigital1/skyline/issues). The [support page](SUPPORT.md) answers the common ones, including why delivery lights need GitHub, Bitbucket or GitLab connected to Jira (and, for private repositories, each person's GitHub account linked).
